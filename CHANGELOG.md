@@ -2,6 +2,12 @@
 
 All notable changes to `skillpick` are documented in this file.
 
+## [0.1.2] - 2026-12-07
+
+### Fixed
+
+- Enabled exact-path loading (`skillpick load <path>` and MCP `load_skill(path=...)`) for shadowed same-name skills within registered roots without narrowing `--roots` and without adding shadowed copies to search results, hooks, or name lookups.
+
 ## [0.1.1] - 2026-12-07
 
 ### Fixed

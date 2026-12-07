@@ -27,12 +27,13 @@ type RootSpec struct {
 
 // ShadowedSkill records a lower-precedence skill copy overridden by an earlier root's same-name skill.
 type ShadowedSkill struct {
-	Name        string `json:"name"`
-	Path        string `json:"path"`
-	Scope       string `json:"scope,omitempty"`
-	Source      string `json:"source,omitempty"`
-	WinnerPath  string `json:"winner_path"`
-	WinnerScope string `json:"winner_scope,omitempty"`
+	Name        string      `json:"name"`
+	Path        string      `json:"path"`
+	Scope       string      `json:"scope,omitempty"`
+	Source      string      `json:"source,omitempty"`
+	WinnerPath  string      `json:"winner_path"`
+	WinnerScope string      `json:"winner_scope,omitempty"`
+	Skill       skill.Skill `json:"-"`
 }
 
 // SkippedSymlink records an out-of-bounds symlink skipped during confined discovery.
@@ -273,6 +274,7 @@ func DiscoverWithDiagnostics(opts Options) ([]skill.Skill, Diagnostics, error) {
 				Source:      parsed.Source,
 				WinnerPath:  winner.Path,
 				WinnerScope: winner.Scope,
+				Skill:       parsed,
 			})
 			continue
 		}

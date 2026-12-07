@@ -25,7 +25,7 @@ import (
 )
 
 // Version identifies the compiled skillpick release.
-var Version = "0.1.1"
+var Version = "0.1.2"
 
 type stringList []string
 
@@ -179,11 +179,19 @@ func loadRouter(roots []string, cwd string, minScore float64, useCache bool) (*r
 	if len(resolved.Roots) == 0 {
 		return router.New(nil, cfg), resolved, nil
 	}
-	skills, err := store.Discover(store.Options{RootSpecs: toRootSpecs(resolved), UseCache: useCache})
+	skills, diag, err := store.DiscoverWithDiagnostics(store.Options{RootSpecs: toRootSpecs(resolved), UseCache: useCache})
 	if err != nil {
 		return nil, config.Resolved{}, err
 	}
-	return router.New(skills, cfg), resolved, nil
+	r := router.New(skills, cfg)
+	if len(diag.Shadowed) > 0 {
+		shadowed := make([]skill.Skill, 0, len(diag.Shadowed))
+		for _, sh := range diag.Shadowed {
+			shadowed = append(shadowed, sh.Skill)
+		}
+		r.RegisterShadowed(shadowed)
+	}
+	return r, resolved, nil
 }
 
 func runSearch(ctx context.Context, args []string, stdout, stderr io.Writer) int {

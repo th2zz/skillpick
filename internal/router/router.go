@@ -81,6 +81,23 @@ func (r *Router) Skills() []skill.Skill {
 	return r.skills
 }
 
+// RegisterShadowed registers overridden skill copies for exact-path or exact-dir lookup via Find
+// without adding them to search candidates, name lookups, or baseline token accounting.
+func (r *Router) RegisterShadowed(shadowed []skill.Skill) {
+	for _, sk := range shadowed {
+		if p := cleanLookupPath(sk.Path); p != "" {
+			if _, exists := r.byPath[p]; !exists {
+				r.byPath[p] = sk
+			}
+		}
+		if d := cleanLookupPath(sk.Dir); d != "" {
+			if _, exists := r.byDir[d]; !exists {
+				r.byDir[d] = sk
+			}
+		}
+	}
+}
+
 // Find returns a skill by exact name, SKILL.md path, or skill directory path.
 func (r *Router) Find(ref string) (skill.Skill, bool) {
 	trimmed := strings.TrimSpace(ref)

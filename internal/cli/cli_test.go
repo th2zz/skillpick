@@ -210,11 +210,12 @@ func TestCLIInterspersedFlagsAndDuplicateNameDisambiguation(t *testing.T) {
 		t.Fatalf("expected DEPLOY_COPY_1, got: %s", out.String())
 	}
 
-	// Exact path still lets user inspect the shadowed copy directly if needed.
+	// Exact path loads the shadowed copy directly even with both --roots active.
 	out.Reset()
 	errOut.Reset()
-	if rc := Run(context.Background(), []string{"load", "deploy", "--roots", root2}, nil, &out, &errOut); rc != 0 || !strings.Contains(out.String(), "DEPLOY_COPY_2") {
-		t.Fatalf("expected root2 explicit load to return DEPLOY_COPY_2, got rc=%d out=%s", rc, out.String())
+	shadowedPath := filepath.Join(root2, "deploy", "SKILL.md")
+	if rc := Run(context.Background(), []string{"load", shadowedPath, "--roots", rootsArg}, nil, &out, &errOut); rc != 0 || !strings.Contains(out.String(), "DEPLOY_COPY_2") {
+		t.Fatalf("expected shadowed load by exact path with combined roots to return DEPLOY_COPY_2, got rc=%d out=%s err=%s", rc, out.String(), errOut.String())
 	}
 
 	// Doctor surfaces shadowed skill and skipped external symlink transparently.

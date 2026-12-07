@@ -86,3 +86,64 @@ func TestMCPStdioRoundTripAndProvenance(t *testing.T) {
 		t.Fatalf("expected isError=true for traversal attempt: %v", errResp)
 	}
 }
+
+func TestMCPLoadsShadowedSkillByExactPath(t *testing.T) {
+	winner := skill.Skill{
+		Name:         "deploy",
+		Description:  "Project deploy checklist.",
+		Body:         "WINNER_BODY",
+		Scope:        "project",
+		Source:       "project-config",
+		Dir:          "/tmp/proj/deploy",
+		Path:         "/tmp/proj/deploy/SKILL.md",
+		Level1Tokens: 30,
+	}
+	shadowed := skill.Skill{
+		Name:         "deploy",
+		Description:  "User deploy checklist.",
+		Body:         "SHADOWED_BODY",
+		Scope:        "user",
+		Source:       "user-config",
+		Dir:          "/tmp/user/deploy",
+		Path:         "/tmp/user/deploy/SKILL.md",
+		Level1Tokens: 30,
+	}
+
+	r := router.New([]skill.Skill{winner}, index.DefaultConfig())
+	r.RegisterShadowed([]skill.Skill{shadowed})
+
+	reqs := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_skills","arguments":{"query":"deploy checklist"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"load_skill","arguments":{"name":"deploy"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"load_skill","arguments":{"path":"/tmp/user/deploy/SKILL.md"}}}`,
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	srv := &Server{Router: r, Version: "0.1.2"}
+	if err := srv.Serve(context.Background(), strings.NewReader(reqs), &out); err != nil {
+		t.Fatal(err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 responses, got %d:\n%s", len(lines), out.String())
+	}
+
+	var searchResp, winnerResp, shadowedResp map[string]any
+	_ = json.Unmarshal([]byte(lines[0]), &searchResp)
+	_ = json.Unmarshal([]byte(lines[1]), &winnerResp)
+	_ = json.Unmarshal([]byte(lines[2]), &shadowedResp)
+
+	searchText := searchResp["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(searchText, "Found 1 matching skill(s)") || strings.Contains(searchText, "/tmp/user/deploy") {
+		t.Fatalf("expected only winner in search output:\n%s", searchText)
+	}
+	winnerText := winnerResp["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(winnerText, "WINNER_BODY") {
+		t.Fatalf("expected WINNER_BODY for name lookup, got:\n%s", winnerText)
+	}
+	shadowedText := shadowedResp["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(shadowedText, "SHADOWED_BODY") {
+		t.Fatalf("expected SHADOWED_BODY for exact path lookup, got:\n%s", shadowedText)
+	}
+}

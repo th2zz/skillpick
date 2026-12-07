@@ -49,3 +49,46 @@ func TestFindByNamePathAndDir(t *testing.T) {
 		t.Fatalf("expected missing skill not found")
 	}
 }
+
+func TestRegisterShadowedLoadsByPathWithoutAffectingSearch(t *testing.T) {
+	winner := skill.Skill{
+		Name:         "deploy",
+		Description:  "Project deploy checklist.",
+		Scope:        "project",
+		Dir:          "/tmp/proj/deploy",
+		Path:         "/tmp/proj/deploy/SKILL.md",
+		Level1Tokens: 40,
+	}
+	shadowed := skill.Skill{
+		Name:         "deploy",
+		Description:  "User deploy checklist.",
+		Scope:        "user",
+		Dir:          "/tmp/user/deploy",
+		Path:         "/tmp/user/deploy/SKILL.md",
+		Level1Tokens: 55,
+	}
+
+	r := New([]skill.Skill{winner}, index.DefaultConfig())
+	r.RegisterShadowed([]skill.Skill{shadowed})
+
+	res, err := r.Route(context.Background(), Request{Query: "deploy checklist", Limit: 3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Matches) != 1 || res.Matches[0].Skill.Path != winner.Path {
+		t.Fatalf("expected only winner in search results, got %+v", res.Matches)
+	}
+	if res.BaselineTokens != 40 {
+		t.Fatalf("expected baseline tokens to exclude shadowed skill (want 40, got %d)", res.BaselineTokens)
+	}
+
+	if sk, ok := r.Find("deploy"); !ok || sk.Path != winner.Path {
+		t.Fatalf("expected Find(\"deploy\") to return winner, got ok=%v sk=%+v", ok, sk)
+	}
+	for _, ref := range []string{"/tmp/user/deploy/SKILL.md", "/tmp/user/deploy"} {
+		sk, ok := r.Find(ref)
+		if !ok || sk.Path != shadowed.Path {
+			t.Fatalf("expected Find(%q) to return shadowed copy, got ok=%v sk=%+v", ref, ok, sk)
+		}
+	}
+}
