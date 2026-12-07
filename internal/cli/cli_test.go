@@ -53,6 +53,9 @@ func TestCLISetupSnippetsReadOnly(t *testing.T) {
 				t.Fatalf("setup %s/%s failed (%d): %s", h, mode, rc, errOut.String())
 			}
 			txt := out.String()
+			if !strings.Contains(txt, "Paste this into") || !strings.Contains(txt, "What this does:") {
+				t.Fatalf("expected clear onboarding guidance for %s/%s, got: %s", h, mode, txt)
+			}
 			idx := strings.IndexByte(txt, '{')
 			if idx < 0 {
 				t.Fatalf("expected JSON snippet for %s/%s, got: %s", h, mode, txt)

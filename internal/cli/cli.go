@@ -489,7 +489,14 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	fmt.Fprintf(stdout, "Read-only snippet for %s (%s mode) -> %s\n", h, m, targetHint)
+	whatDoes := "checks every prompt in <1 ms and attaches matching skill hints automatically."
+	if m == "mcp" {
+		whatDoes = fmt.Sprintf("gives %s search_skills and load_skill tools to load matching skills on demand.", h)
+	}
+
+	fmt.Fprintf(stdout, "Paste this into %s, then restart %s.\n", targetHint, h)
+	fmt.Fprintf(stdout, "What this does: %s\n", whatDoes)
+	fmt.Fprintln(stdout, "Note: skillpick never edits your agent config files automatically.")
 	fmt.Fprintln(stdout, "Optional (~90 tokens): skillpick install-meta-skill --target <skills-dir>")
 	fmt.Fprintln(stdout)
 	fmt.Fprintln(stdout, snippet)

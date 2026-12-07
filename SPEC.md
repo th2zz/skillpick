@@ -9,7 +9,7 @@ Coding agents implementing the Agent Skills (`SKILL.md`) format inject Level-1 m
 
 ### Non-Goals
 
-- `skillpick` is a **runtime retrieval, progressive-delivery, and trigger-eval engine**, not a static dotfile/symlink manager (`agent-loadout`) and not a skill package manager (`vercel-labs/skills` / `npx skills`). It complements package managers cleanly: `npx skills` installs skills, while `skillpick` routes, loads, and benchmarks them at runtime.
+- `skillpick` is a **runtime retrieval, progressive-delivery, and trigger-eval engine**, not a static dotfile/symlink manager and not a skill package installer. Installers put `SKILL.md` files on disk; `skillpick` decides which ones to load per turn and tests whether they trigger accurately.
 - `skillpick` ships with **zero external runtime dependencies** (no Python venv, no PyTorch, no local ONNX runtime). Optional semantic embeddings use standard HTTP endpoints when configured.
 
 ## 2. Concrete Architectural Constraints
