@@ -6,3 +6,6 @@ coverage.out
 .DS_Store
 evals/*.out.*
 evals/*-report.*
+site/
+__pycache__/
+*.pyc

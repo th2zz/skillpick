@@ -2,10 +2,11 @@
 
 All notable changes to `skillpick` are documented in this file.
 
-## [Unreleased]
+## [0.1.3] - 2026-12-07
 
 ### Added
 
+- Versioned MkDocs Material documentation site under `docs/` (`Getting Started`, `Discovery & Privacy`, `CLI Reference`, `Integrations`, `Retrieval & Benchmarks`, `Architecture & Versioning`, and `llms.txt`), published at `https://th2zz.github.io/skillpick/` with one latest minor/patch build per major version via `scripts/publish-docs.py` and `.github/workflows/docs.yml`.
 - Idempotent, overlap-aware `skillpick init --roots` (`internal/config.UpsertFile`) following left-to-right `PATH`-like root precedence: skips exact duplicates, skips covered subfolders within `maxDepth=4`, preserves priority if a parent is added after a subfolder, and keeps `--force` as an explicit reset.
 - Mode-specific `AGENTS.md` / `CLAUDE.md` onboarding snippets printed by `skillpick setup` and documented in `README.md` (distinct rules for `--mode mcp` vs `--mode hook`, paired with `install-meta-skill` as an alternative).
 - Compiled-binary end-to-end onboarding test suite (`internal/cli/e2e_test.go`) exercising `init` -> `doctor` -> `setup` -> live `mcp` and `hook` subprocess execution across all four supported harnesses.

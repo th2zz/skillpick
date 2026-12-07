@@ -264,7 +264,7 @@ func TestOSSHygieneNoPersonalIdentifiersOrSecrets(t *testing.T) {
 			return walkErr
 		}
 		if d.IsDir() {
-			if d.Name() == ".git" {
+			if d.Name() == ".git" || d.Name() == "__pycache__" || d.Name() == "site" {
 				return filepath.SkipDir
 			}
 			return nil

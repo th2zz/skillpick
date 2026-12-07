@@ -1,0 +1,13 @@
+# skillpick
+
+> Fast local router, progressive loader, and trigger evaluator for Agent Skills (`SKILL.md`). Zero-dependency Go binary, <1 ms typical routing, 100% local, zero telemetry.
+
+## Docs
+
+- [Home](https://th2zz.github.io/skillpick/v0/): Overview, scope boundary, and benchmark highlights.
+- [Getting Started](https://th2zz.github.io/skillpick/v0/getting-started/): Installation, idempotent `skillpick init --roots` (`PATH`-like precedence), read-only `skillpick setup` (`hook` vs `mcp`), and mode-specific `AGENTS.md` snippets.
+- [Discovery & Privacy](https://th2zz.github.io/skillpick/v0/discovery-and-privacy/): 4-tier discovery precedence, zero vendor scraping, trust-scoped symlink confinement, first-root-wins precedence, and exact-path shadowed loading.
+- [CLI Reference](https://th2zz.github.io/skillpick/v0/cli-reference/): Full subcommands, interspersed flag parsing, exit codes, and config schema.
+- [Integrations](https://th2zz.github.io/skillpick/v0/integrations/): Stdio MCP JSON-RPC contract (`search_skills`, `load_skill`) and trailing-turn hooks (`claude`, `codex`, `cursor`, `antigravity`).
+- [Retrieval & Benchmarks](https://th2zz.github.io/skillpick/v0/retrieval-and-benchmarks/): BM25F + char 3-gram + context signals, ablation tables, and writing custom `eval` suites.
+- [Architecture & Versioning](https://th2zz.github.io/skillpick/v0/architecture/): Package layout, 1-version-per-major docs policy, and roadmap.

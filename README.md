@@ -2,6 +2,7 @@
 
 **Fast local router and evaluator for Agent Skills (`SKILL.md`).** Keep 50–200 skills on disk and load only the 1–3 that match each prompt, in under 1 ms.
 
+[![Docs](https://img.shields.io/badge/docs-th2zz.github.io%2Fskillpick-blue)](https://th2zz.github.io/skillpick/)
 [![Release](https://img.shields.io/github/v/release/th2zz/skillpick)](https://github.com/th2zz/skillpick/releases/latest)
 [![CI](https://github.com/th2zz/skillpick/actions/workflows/ci.yml/badge.svg)](https://github.com/th2zz/skillpick/actions/workflows/ci.yml)
 [![Go 1.24+](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go)](https://go.dev/)
@@ -144,7 +145,7 @@ skillpick eval --roots ./evals/synthetic-corpus --dataset ./evals/synthetic-data
 | Command | Purpose |
 | --- | --- |
 | `skillpick search <query>` | Rank local skills with score breakdown (`--roots`, `--cwd`, `--limit`, `--mode`, `--json`) |
-| `skillpick load <name>` | Print Level-2 `SKILL.md` body or Level-3 `--resource <relpath>` |
+| `skillpick load <name\|path>` | Print Level-2 `SKILL.md` body or Level-3 `--resource <relpath>` |
 | `skillpick setup --harness <name>` | Print copy-paste read-only config (`--mode mcp\|hook`) for `claude`, `codex`, `cursor`, `antigravity` |
 | `skillpick init` | Write `~/.config/skillpick/config.json` (or `--project` `.skillpick.json`) with custom `--roots` |
 | `skillpick doctor` | Inspect resolved config files, active roots with source provenance, and token counts |
@@ -162,4 +163,4 @@ skillpick eval --roots ./evals/synthetic-corpus --dataset ./evals/synthetic-data
 - **`v0.2`:** Homebrew tap and `skillpick lint` to flag overlapping skill descriptions, missing frontmatter, and dead triggers before release.
 - **`v0.3`:** Optional borderline semantic reranker (`0.20–0.45` score band only) over HTTP/Ollama to close the remaining zero-overlap paraphrase and negative-abstention gap.
 
-See [SPEC.md](SPEC.md) for package boundaries and scoring formulas, [CONTRIBUTING.md](CONTRIBUTING.md) for development checks, and [SECURITY.md](SECURITY.md) for confinement details.
+See the full [documentation site](https://th2zz.github.io/skillpick/) (agent index: [`llms.txt`](https://th2zz.github.io/skillpick/v0/llms.txt)), [SPEC.md](SPEC.md) for architecture details, [CONTRIBUTING.md](CONTRIBUTING.md) for development checks, and [SECURITY.md](SECURITY.md) for confinement rules.

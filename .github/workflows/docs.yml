@@ -1,0 +1,83 @@
+name: Docs
+
+on:
+  pull_request:
+    paths:
+      - "docs/**"
+      - "mkdocs.yml"
+      - "scripts/publish-docs.py"
+      - "scripts/test_publish_docs.py"
+      - ".github/workflows/docs.yml"
+  push:
+    branches: [main]
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release tag to publish (e.g. v0.1.3)"
+        required: true
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Test docs publisher script
+        run: python3 -m unittest scripts/test_publish_docs.py
+
+      - name: Install MkDocs Material and run strict build
+        run: |
+          pip install --no-cache-dir mkdocs-material
+          mkdocs build --strict
+
+  publish:
+    needs: build-and-verify
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    env:
+      DOCS_DEPLOY_TOKEN: ${{ secrets.DOCS_DEPLOY_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install MkDocs Material
+        run: pip install --no-cache-dir mkdocs-material
+
+      - name: Skip remote push if DOCS_DEPLOY_TOKEN is not configured
+        id: check_token
+        run: |
+          if [ -z "$DOCS_DEPLOY_TOKEN" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "DOCS_DEPLOY_TOKEN secret is not set; skipping automatic push to th2zz/th2zz.github.io."
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout th2zz.github.io
+        if: steps.check_token.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: th2zz/th2zz.github.io
+          ref: master
+          token: ${{ secrets.DOCS_DEPLOY_TOKEN }}
+          path: pages-repo
+
+      - name: Build and push versioned docs
+        if: steps.check_token.outputs.enabled == 'true'
+        run: |
+          VERSION="${{ github.ref_name }}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ inputs.version }}"
+          fi
+          git -C pages-repo config user.name "github-actions[bot]"
+          git -C pages-repo config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          python3 scripts/publish-docs.py --version "$VERSION" --pages-dir pages-repo --push
