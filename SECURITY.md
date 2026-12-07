@@ -1,5 +1,11 @@
 # Security Policy
 
+## Privacy & Least-Privilege Discovery
+
+- `skillpick` **never reads third-party coding-agent config files** (`~/.claude/settings.json`, `~/.codex/config.toml`, etc.) and **never transmits telemetry**.
+- By default, discovery inspects only open/owned standard skill directories (`./.agents/skills`, `~/.agents/skills`, `~/.skillpick/skills`) unless explicitly overridden by `--roots`, `SKILLPICK_ROOTS`, `.skillpick.json`, or `~/.config/skillpick/config.json`.
+- `skillpick setup` prints read-only integration snippets and never writes into harness config files.
+
 ## Local Execution & Path Confinement
 
 - `skillpick load` and the MCP `load_skill` tool normalize relative paths, resolve symlinks with `filepath.EvalSymlinks`, and reject any path escaping the target skill directory (`ErrPathEscape`).

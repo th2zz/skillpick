@@ -28,24 +28,27 @@ type cachePayload struct {
 	Skills  []skill.Skill `json:"skills"`
 }
 
-// DefaultRoots returns standard skill directories that currently exist on disk.
-func DefaultRoots() []string {
+// StandardRootCandidates returns the ordered open and skillpick-owned standard skill directories.
+// It never scans vendor-private agent folders or reads third-party harness configs.
+func StandardRootCandidates(cwd, home string) []string {
 	var candidates []string
-	if cwd, err := os.Getwd(); err == nil {
-		candidates = append(candidates,
-			filepath.Join(cwd, ".agents", "skills"),
-			filepath.Join(cwd, ".claude", "skills"),
-		)
+	if strings.TrimSpace(cwd) != "" {
+		candidates = append(candidates, filepath.Join(cwd, ".agents", "skills"))
 	}
-	if home, err := os.UserHomeDir(); err == nil {
+	if strings.TrimSpace(home) != "" {
 		candidates = append(candidates,
 			filepath.Join(home, ".agents", "skills"),
-			filepath.Join(home, ".codex", "skills"),
-			filepath.Join(home, ".claude", "skills"),
-			filepath.Join(home, ".gemini", "config", "skills"),
-			filepath.Join(home, ".cursor", "skills"),
+			filepath.Join(home, ".skillpick", "skills"),
 		)
 	}
+	return candidates
+}
+
+// DefaultRoots returns existing standard skill directories on disk.
+func DefaultRoots() []string {
+	cwd, _ := os.Getwd()
+	home, _ := os.UserHomeDir()
+	candidates := StandardRootCandidates(cwd, home)
 
 	seen := make(map[string]struct{}, len(candidates))
 	var existing []string
@@ -89,7 +92,7 @@ func Discover(opts Options) ([]skill.Skill, error) {
 
 	var skillMDs []string
 	for _, rawRoot := range roots {
-		root := expandUser(rawRoot)
+		root := ExpandUser(rawRoot)
 		info, err := os.Stat(root)
 		if err != nil || !info.IsDir() {
 			continue
@@ -201,9 +204,19 @@ func walkRootForSkills(root string, maxDepth int) []string {
 	return paths
 }
 
-func expandUser(p string) string {
+// ExpandUser expands a leading "~" or "~/" path prefix against the current user's home directory.
+func ExpandUser(p string) string {
+	return ExpandUserWithHome(p, "")
+}
+
+// ExpandUserWithHome expands a leading "~" or "~/" prefix using homeDir (or os.UserHomeDir when empty).
+func ExpandUserWithHome(p, homeDir string) string {
 	if p == "~" || strings.HasPrefix(p, "~/") {
-		if home, err := os.UserHomeDir(); err == nil {
+		home := homeDir
+		if home == "" {
+			home, _ = os.UserHomeDir()
+		}
+		if home != "" {
 			if p == "~" {
 				return home
 			}

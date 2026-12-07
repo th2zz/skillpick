@@ -7,7 +7,8 @@ All notable changes to `skillpick` are documented in this file.
 ### Added
 
 - Zero-dependency Go `SKILL.md` parser with path-traversal-safe Level-3 resource loading (`internal/skill`).
-- Multi-root skill discovery with mtime/size-fingerprinted disk cache (`internal/store`).
+- Privacy-first 4-tier root discovery contract (`internal/config`, `internal/store`) scanning only explicit roots or open `.agents/skills` / `~/.skillpick/skills` defaults without reading vendor configs.
+- Zero-touch `skillpick setup` (read-only harness snippets) and `skillpick init` / `skillpick doctor` onboarding (`internal/cli`).
 - Repository stack context detector (`internal/context`).
 - Multi-field BM25F + char 3-gram + repo-context + optional HTTP vector retriever (`internal/index`).
 - Stdio JSON-RPC 2.0 MCP server (`search_skills`, `load_skill`) and trailing-turn prompt hooks for Claude Code, Codex, Antigravity, and Cursor (`internal/mcp`, `internal/hook`).

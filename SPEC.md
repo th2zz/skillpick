@@ -9,7 +9,7 @@ Coding agents implementing the Agent Skills (`SKILL.md`) format inject Level-1 m
 
 ### Non-Goals
 
-- `skillpick` is a **runtime retrieval and progressive-delivery engine**, not a static dotfile/symlink manager (`agent-loadout`) and not a skill package marketplace (`npx skills`).
+- `skillpick` is a **runtime retrieval, progressive-delivery, and trigger-eval engine**, not a static dotfile/symlink manager (`agent-loadout`) and not a skill package manager (`vercel-labs/skills` / `npx skills`). It complements package managers cleanly: `npx skills` installs skills, while `skillpick` routes, loads, and benchmarks them at runtime.
 - `skillpick` ships with **zero external runtime dependencies** (no Python venv, no PyTorch, no local ONNX runtime). Optional semantic embeddings use standard HTTP endpoints when configured.
 
 ## 2. Concrete Architectural Constraints
@@ -23,8 +23,9 @@ Coding agents implementing the Agent Skills (`SKILL.md`) format inject Level-1 m
 
 | Package | Responsibility |
 | --- | --- |
+| `internal/config` | Resolve 4-tier privacy-first roots (`--roots` > `SKILLPICK_ROOTS` > `.skillpick.json` / `~/.config/skillpick/config.json` > standard `.agents/skills` & `~/.skillpick/skills`) without reading vendor configs. |
 | `internal/skill` | Parse `SKILL.md` frontmatter, headings, body, Level-3 resource tree; enforce path-traversal confinement on resource reads. |
-| `internal/store` | Multi-root skill discovery (flat + nested pack roots), deterministic deduplication, mtime/size-fingerprinted disk cache. |
+| `internal/store` | Multi-root skill discovery (flat + nested pack roots), deterministic deduplication, standard open root candidates, mtime/size-fingerprinted disk cache. |
 | `internal/context` | Bounded `cwd` inspection (root + 1 level) for stack markers (`Cargo.toml`, `go.mod`, `package.json`, `build.gradle.kts`, `prek.toml`, etc.) and injectable eval signals. |
 | `internal/index` | Technical tokenizer, multi-field BM25F, character 3-gram TF-IDF cosine, optional HTTP `VectorEmbedder` (`OpenAI` / `Ollama`), and selectable retrieval modes for ablations. |
 | `internal/router` | Combines index + context signals into ranked matches, score breakdowns, abstention decisions, and token-savings telemetry. |
@@ -32,9 +33,16 @@ Coding agents implementing the Agent Skills (`SKILL.md`) format inject Level-1 m
 | `internal/hook` | Harness adapters (`claude`, `codex`, `antigravity`, `cursor`) emitting trailing-turn context JSON or clean no-ops on abstention. |
 | `internal/metaskill` | Generates and installs the compact `skillpick` `SKILL.md` meta-skill. |
 | `internal/eval` | Controlled ablation runner (`all_skills_baseline`, `bm25_desc`, `bm25f`, `bm25f_trigram`, `hybrid`, `hybrid_vector`) computing Recall@K, MRR, Precision@3, AbstentionAccuracy, TokenSavingsPct, and p50/p95/p99 latency. |
-| `internal/cli` | Flag parsing and command dispatch (`search`, `load`, `hook`, `mcp`, `eval`, `bench`, `install-meta-skill`, `doctor`, `version`). |
+| `internal/cli` | Flag parsing and command dispatch (`search`, `load`, `setup`, `init`, `doctor`, `mcp`, `hook`, `eval`, `bench`, `install-meta-skill`, `version`). |
 
-## 4. Retrieval & Scoring Contract
+## 4. Privacy-First Discovery Contract
+
+- **No third-party config scraping:** `skillpick` never parses external agent config files (`~/.claude/settings.json`, `~/.codex/config.toml`, etc.) and never scans vendor-private skill directories (`.claude`, `.codex`, `.gemini`, `.cursor`) unless the user explicitly configures them.
+- **4-tier precedence:** `--roots` flag > `SKILLPICK_ROOTS` env > optional `.skillpick.json` + `~/.config/skillpick/config.json` > standard existing open/owned defaults (`./.agents/skills`, `~/.agents/skills`, `~/.skillpick/skills`).
+- **Explicit override semantics:** Passing `--roots`, setting `SKILLPICK_ROOTS`, or listing custom `"roots"` in config disables standard defaults unless `"include_standard_roots": true` is also set.
+- **Read-only onboarding (`setup`):** `skillpick setup` prints harness snippets without modifying user harness files on disk.
+
+## 5. Retrieval & Scoring Contract
 
 - **Tokenization:** Split `snake_case`, `kebab-case`, `camelCase`, and `dot.notation`; retain original compound tokens; apply conservative English suffix normalization and domain-general abbreviations (`ts`, `js`, `a11y`, `k8s`, `e2e`, `wt`, `lint`, `perf`, `deps`, `auth`).
 - **BM25F Fields & Weights:** `Name` (`3.5`), `Keywords` (`2.5`), `Description` (`2.2`), `Headings` (`1.3`), `Body` (`0.5`), with `k1 = 1.2`, `b = 0.75`.
@@ -45,7 +53,7 @@ Coding agents implementing the Agent Skills (`SKILL.md`) format inject Level-1 m
   - Optional normalized vector cosine `S_vec` when an `Embedder` is configured
 - **Abstention Gate:** Abstain (`Abstained = true`, empty `Matches`) when top score `< MinScore` OR lexical/trigram overlap fails minimum evidence (`MaxMatchedTerms < 1` and `S_tri < MinTrigramOnly` and `S_vec < MinVectorOnly`).
 
-## 5. Progressive Delivery Contracts
+## 6. Progressive Delivery Contracts
 
 - **MCP (`skillpick mcp`):**
   - `search_skills(query, cwd?, limit?)` -> ranked candidate summaries (Level 1 + match reason + Level-3 file list) or explicit abstention notice.
@@ -54,3 +62,9 @@ Coding agents implementing the Agent Skills (`SKILL.md`) format inject Level-1 m
   - `claude` / `codex`: `UserPromptSubmit` -> `{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"..."}}` or `{}`
   - `antigravity`: `PreInvocation` -> `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}],"terminationBehavior":""}` or `{}`
   - `cursor`: `beforeSubmitPrompt` -> `{"continue":true,"additionalContext":"..."}` or `{"continue":true}`
+
+## 7. Roadmap
+
+1. **`v0.1`:** Offline hybrid BM25F + trigram router, MCP + prompt hooks, 4-tier privacy contract, `setup`/`init` onboarding, and controlled `eval`.
+2. **`v0.2`:** Release binaries (GoReleaser + Homebrew) and `skillpick lint` for skill trigger overlap and frontmatter diagnostics.
+3. **`v0.3`:** Optional borderline semantic reranker (`0.20–0.45` score band) to handle zero-overlap paraphrases and hard negative queries.

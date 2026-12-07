@@ -1,0 +1,256 @@
+// Package config resolves skillpick root directories and thresholds without reading third-party agent configs.
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/th2zz/skillpick/internal/store"
+)
+
+const ProjectConfigFilename = ".skillpick.json"
+
+// FileConfig represents user (.config/skillpick/config.json) or project (.skillpick.json) settings.
+type FileConfig struct {
+	Roots                []string `json:"roots,omitempty"`
+	IncludeStandardRoots *bool    `json:"include_standard_roots,omitempty"`
+	MinScore             float64  `json:"min_score,omitempty"`
+}
+
+// ResolvedRoot describes one resolved skill directory and its precedence source.
+type ResolvedRoot struct {
+	Path   string `json:"path"`
+	Source string `json:"source"`
+	Exists bool   `json:"exists"`
+}
+
+// Resolved holds the merged root list, threshold, and inspected skillpick config locations.
+type Resolved struct {
+	Roots              []ResolvedRoot `json:"roots"`
+	MinScore           float64        `json:"min_score,omitempty"`
+	UserConfigPath     string         `json:"user_config_path,omitempty"`
+	UserConfigFound    bool           `json:"user_config_found"`
+	ProjectConfigPath  string         `json:"project_config_path,omitempty"`
+	ProjectConfigFound bool           `json:"project_config_found"`
+}
+
+// RootPaths returns all resolved root directory paths in precedence order.
+func (r Resolved) RootPaths() []string {
+	paths := make([]string, 0, len(r.Roots))
+	for _, root := range r.Roots {
+		paths = append(paths, root.Path)
+	}
+	return paths
+}
+
+// ResolveOptions configures deterministic discovery resolution.
+type ResolveOptions struct {
+	FlagRoots      []string
+	EnvRoots       string
+	CWD            string
+	HomeDir        string
+	UserConfigPath string
+	MinScoreFlag   float64
+}
+
+// DefaultUserConfigPath returns the owned user-level config path for skillpick.
+func DefaultUserConfigPath(home string) string {
+	if strings.TrimSpace(home) == "" {
+		if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
+			return filepath.Join(xdg, "skillpick", "config.json")
+		}
+		h, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		home = h
+	}
+	return filepath.Join(home, ".config", "skillpick", "config.json")
+}
+
+// ParseEnvRoots parses SKILLPICK_ROOTS separated by the OS path list separator or commas.
+func ParseEnvRoots(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	split := strings.FieldsFunc(raw, func(r rune) bool {
+		return r == os.PathListSeparator || r == ','
+	})
+	var roots []string
+	for _, part := range split {
+		trimmed := strings.TrimSpace(part)
+		if trimmed != "" {
+			roots = append(roots, trimmed)
+		}
+	}
+	return roots
+}
+
+// Resolve applies strict precedence: --roots flag > SKILLPICK_ROOTS > project/user config > standard roots.
+func Resolve(opts ResolveOptions) (Resolved, error) {
+	home := strings.TrimSpace(opts.HomeDir)
+	if home == "" {
+		home, _ = os.UserHomeDir()
+	}
+	cwd := strings.TrimSpace(opts.CWD)
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
+
+	userCfgPath := strings.TrimSpace(opts.UserConfigPath)
+	if userCfgPath == "" {
+		userCfgPath = DefaultUserConfigPath(opts.HomeDir)
+	} else {
+		userCfgPath = resolvePath(userCfgPath, cwd, home)
+	}
+	var projectCfgPath string
+	if cwd != "" {
+		projectCfgPath = filepath.Join(cwd, ProjectConfigFilename)
+	}
+
+	res := Resolved{
+		UserConfigPath:    userCfgPath,
+		ProjectConfigPath: projectCfgPath,
+	}
+
+	var userCfg FileConfig
+	var projectCfg FileConfig
+	var err error
+
+	if userCfgPath != "" {
+		userCfg, res.UserConfigFound, err = readOptionalConfig(userCfgPath)
+		if err != nil {
+			return Resolved{}, fmt.Errorf("user config %s: %w", userCfgPath, err)
+		}
+	}
+	if projectCfgPath != "" {
+		projectCfg, res.ProjectConfigFound, err = readOptionalConfig(projectCfgPath)
+		if err != nil {
+			return Resolved{}, fmt.Errorf("project config %s: %w", projectCfgPath, err)
+		}
+	}
+
+	if opts.MinScoreFlag > 0 {
+		res.MinScore = opts.MinScoreFlag
+	} else if projectCfg.MinScore > 0 {
+		res.MinScore = projectCfg.MinScore
+	} else if userCfg.MinScore > 0 {
+		res.MinScore = userCfg.MinScore
+	}
+
+	seen := make(map[string]struct{})
+	addRoot := func(rawPath, source string, requireExists bool) {
+		abs := resolvePath(rawPath, cwd, home)
+		if abs == "" {
+			return
+		}
+		if _, ok := seen[abs]; ok {
+			return
+		}
+		info, statErr := os.Stat(abs)
+		exists := statErr == nil && info.IsDir()
+		if requireExists && !exists {
+			return
+		}
+		seen[abs] = struct{}{}
+		res.Roots = append(res.Roots, ResolvedRoot{
+			Path:   abs,
+			Source: source,
+			Exists: exists,
+		})
+	}
+
+	if len(opts.FlagRoots) > 0 {
+		for _, r := range opts.FlagRoots {
+			addRoot(r, "flag", false)
+		}
+		return res, nil
+	}
+
+	if envRoots := ParseEnvRoots(opts.EnvRoots); len(envRoots) > 0 {
+		for _, r := range envRoots {
+			addRoot(r, "env", false)
+		}
+		return res, nil
+	}
+
+	hasConfiguredRoots := len(projectCfg.Roots) > 0 || len(userCfg.Roots) > 0
+	for _, r := range projectCfg.Roots {
+		addRoot(r, "project-config", false)
+	}
+	for _, r := range userCfg.Roots {
+		addRoot(r, "user-config", false)
+	}
+
+	var includeStd *bool
+	if userCfg.IncludeStandardRoots != nil {
+		includeStd = userCfg.IncludeStandardRoots
+	}
+	if projectCfg.IncludeStandardRoots != nil {
+		includeStd = projectCfg.IncludeStandardRoots
+	}
+
+	shouldIncludeStandard := (!hasConfiguredRoots && (includeStd == nil || *includeStd)) ||
+		(hasConfiguredRoots && includeStd != nil && *includeStd)
+	if shouldIncludeStandard {
+		for _, r := range store.StandardRootCandidates(cwd, home) {
+			addRoot(r, "standard", true)
+		}
+	}
+
+	return res, nil
+}
+
+// WriteFile writes cfg as formatted JSON to path unless path exists and force is false.
+func WriteFile(path string, cfg FileConfig, force bool) error {
+	if !force {
+		if _, err := os.Stat(path); err == nil {
+			return fmt.Errorf("config already exists at %s (pass --force to overwrite)", path)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	raw, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, append(raw, '\n'), 0o644)
+}
+
+func readOptionalConfig(path string) (FileConfig, bool, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return FileConfig{}, false, nil
+		}
+		return FileConfig{}, false, err
+	}
+	var cfg FileConfig
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return FileConfig{}, true, err
+	}
+	return cfg, true, nil
+}
+
+func resolvePath(raw, cwd, home string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	expanded := store.ExpandUserWithHome(trimmed, home)
+	if !filepath.IsAbs(expanded) && cwd != "" {
+		expanded = filepath.Join(cwd, expanded)
+	}
+	abs, err := filepath.Abs(expanded)
+	if err != nil {
+		return filepath.Clean(expanded)
+	}
+	return abs
+}

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,8 +40,99 @@ func TestCLISearchLoadDoctorAndOSSHygiene(t *testing.T) {
 	if rc := Run(context.Background(), []string{"doctor", "--roots", dir}, nil, &out, &errOut); rc != 0 {
 		t.Fatalf("doctor failed (%d): %s", rc, errOut.String())
 	}
-	if !strings.Contains(out.String(), "Discovered skills: 1") {
+	if !strings.Contains(out.String(), "[flag]") || !strings.Contains(out.String(), "Discovered skills: 1") {
 		t.Fatalf("unexpected doctor output: %s", out.String())
+	}
+}
+
+func TestCLISetupSnippetsReadOnly(t *testing.T) {
+	for _, h := range []string{"claude", "cursor", "antigravity"} {
+		for _, mode := range []string{"mcp", "hook"} {
+			var out, errOut bytes.Buffer
+			if rc := Run(context.Background(), []string{"setup", "--harness", h, "--mode", mode}, nil, &out, &errOut); rc != 0 {
+				t.Fatalf("setup %s/%s failed (%d): %s", h, mode, rc, errOut.String())
+			}
+			txt := out.String()
+			idx := strings.IndexByte(txt, '{')
+			if idx < 0 {
+				t.Fatalf("expected JSON snippet for %s/%s, got: %s", h, mode, txt)
+			}
+			var parsed map[string]any
+			if err := json.Unmarshal([]byte(txt[idx:]), &parsed); err != nil {
+				t.Fatalf("invalid JSON from setup %s/%s: %v\n%s", h, mode, err, txt[idx:])
+			}
+		}
+	}
+
+	var out, errOut bytes.Buffer
+	if rc := Run(context.Background(), []string{"setup", "--harness", "codex", "--mode", "mcp", "--roots", "/tmp/skills"}, nil, &out, &errOut); rc != 0 {
+		t.Fatalf("setup codex/mcp failed (%d): %s", rc, errOut.String())
+	}
+	if !strings.Contains(out.String(), "[mcp_servers.skillpick]") || !strings.Contains(out.String(), `--roots","/tmp/skills"`) {
+		t.Fatalf("unexpected codex mcp snippet: %s", out.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	if rc := Run(context.Background(), []string{"setup", "--harness", "codex", "--mode", "hook"}, nil, &out, &errOut); rc != 0 {
+		t.Fatalf("setup codex/hook failed (%d): %s", rc, errOut.String())
+	}
+	if !strings.Contains(out.String(), "UserPromptSubmit") {
+		t.Fatalf("unexpected codex hook snippet: %s", out.String())
+	}
+
+	if rc := Run(context.Background(), []string{"setup", "--harness", "unknown"}, nil, &out, &errOut); rc != 2 {
+		t.Fatalf("expected exit 2 on invalid harness, got %d", rc)
+	}
+	if rc := Run(context.Background(), []string{"setup", "--harness", "claude", "--mode", "bad"}, nil, &out, &errOut); rc != 2 {
+		t.Fatalf("expected exit 2 on invalid mode, got %d", rc)
+	}
+}
+
+func TestCLIInitAndEnvRoots(t *testing.T) {
+	home := t.TempDir()
+	xdg := filepath.Join(home, ".xdg")
+	work := t.TempDir()
+	vault := filepath.Join(home, "my-vault")
+	if err := os.MkdirAll(vault, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stdDir := filepath.Join(home, ".agents", "skills")
+	if err := os.MkdirAll(stdDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", xdg)
+	t.Setenv("SKILLPICK_ROOTS", "")
+	t.Chdir(work)
+
+	var out, errOut bytes.Buffer
+	if rc := Run(context.Background(), []string{"init", "--roots", vault}, nil, &out, &errOut); rc != 0 {
+		t.Fatalf("init failed (%d): %s", rc, errOut.String())
+	}
+	cfgPath := filepath.Join(xdg, "skillpick", "config.json")
+	if _, err := os.Stat(cfgPath); err != nil {
+		t.Fatalf("expected config file at %s: %v", cfgPath, err)
+	}
+
+	out.Reset()
+	if rc := Run(context.Background(), []string{"doctor"}, nil, &out, &errOut); rc != 0 {
+		t.Fatalf("doctor after init failed (%d): %s", rc, errOut.String())
+	}
+	docOut := out.String()
+	if !strings.Contains(docOut, "[user-config]") || strings.Contains(docOut, "[standard]") {
+		t.Fatalf("expected only [user-config] active after init --roots, got: %s", docOut)
+	}
+
+	// SKILLPICK_ROOTS env overrides user-config cleanly.
+	t.Setenv("SKILLPICK_ROOTS", stdDir)
+	out.Reset()
+	if rc := Run(context.Background(), []string{"doctor"}, nil, &out, &errOut); rc != 0 {
+		t.Fatalf("doctor with SKILLPICK_ROOTS failed (%d): %s", rc, errOut.String())
+	}
+	if !strings.Contains(out.String(), "[env]") {
+		t.Fatalf("expected [env] source in doctor output, got: %s", out.String())
 	}
 }
 

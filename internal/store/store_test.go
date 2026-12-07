@@ -3,6 +3,7 @@ package store
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -54,5 +55,27 @@ func TestDiscoverPrecedenceNestedPacksAndCache(t *testing.T) {
 	})
 	if err != nil || len(cachedSkills) != 2 || cachedSkills[0].Body == "" {
 		t.Fatalf("cached discover failed: len=%d err=%v", len(cachedSkills), err)
+	}
+}
+
+func TestStandardRootCandidatesPrivacyContract(t *testing.T) {
+	candidates := StandardRootCandidates("/repo", "/home/example")
+	if len(candidates) != 3 {
+		t.Fatalf("expected 3 standard candidates, got %v", candidates)
+	}
+	want := []string{
+		filepath.Join("/repo", ".agents", "skills"),
+		filepath.Join("/home/example", ".agents", "skills"),
+		filepath.Join("/home/example", ".skillpick", "skills"),
+	}
+	for i := range want {
+		if candidates[i] != want[i] {
+			t.Fatalf("candidate[%d] = %q, want %q", i, candidates[i], want[i])
+		}
+		for _, vendor := range []string{".claude", ".codex", ".gemini", ".cursor"} {
+			if strings.Contains(candidates[i], vendor) {
+				t.Fatalf("unexpected vendor dir %s in StandardRootCandidates", candidates[i])
+			}
+		}
 	}
 }

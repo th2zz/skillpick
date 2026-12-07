@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/th2zz/skillpick/internal/config"
 	"github.com/th2zz/skillpick/internal/eval"
 	"github.com/th2zz/skillpick/internal/hook"
 	"github.com/th2zz/skillpick/internal/index"
@@ -60,6 +61,10 @@ func Run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return runSearch(ctx, args[1:], stdout, stderr)
 	case "load":
 		return runLoad(args[1:], stdout, stderr)
+	case "setup":
+		return runSetup(args[1:], stdout, stderr)
+	case "init":
+		return runInit(args[1:], stdout, stderr)
 	case "hook":
 		return runHook(ctx, args[1:], stdin, stdout, stderr)
 	case "mcp":
@@ -85,25 +90,46 @@ func printUsage(w io.Writer) {
 Usage:
   skillpick search <query> [--roots dir1,dir2] [--cwd dir] [--limit 3] [--mode hybrid] [--json]
   skillpick load <name> [--resource relpath] [--roots dir1,dir2]
-  skillpick hook --harness <claude|codex|antigravity|cursor> [--roots dir1,dir2] [--limit 3]
+  skillpick setup --harness <claude|codex|cursor|antigravity> [--mode mcp|hook] [--roots dir1,dir2]
+  skillpick init [--roots dir1,dir2] [--include-standard] [--project] [--force]
+  skillpick doctor [--roots dir1,dir2]
   skillpick mcp [--roots dir1,dir2]
+  skillpick hook --harness <claude|codex|antigravity|cursor> [--roots dir1,dir2] [--limit 3]
   skillpick eval --dataset <file.json> [--roots dir1,dir2] [--ablation] [--out-md file] [--out-json file]
   skillpick bench [--roots dir1,dir2] [--iterations 500]
   skillpick install-meta-skill --target <skills-dir>
-  skillpick doctor [--roots dir1,dir2]
   skillpick version`)
 }
 
-func loadRouter(roots []string, minScore float64, useCache bool) (*router.Router, error) {
-	skills, err := store.Discover(store.Options{Roots: roots, UseCache: useCache})
+func resolveConfig(flagRoots []string, cwd string, minScore float64) (config.Resolved, error) {
+	if strings.TrimSpace(cwd) == "" {
+		cwd, _ = os.Getwd()
+	}
+	return config.Resolve(config.ResolveOptions{
+		FlagRoots:    flagRoots,
+		EnvRoots:     os.Getenv("SKILLPICK_ROOTS"),
+		CWD:          cwd,
+		MinScoreFlag: minScore,
+	})
+}
+
+func loadRouter(roots []string, cwd string, minScore float64, useCache bool) (*router.Router, config.Resolved, error) {
+	resolved, err := resolveConfig(roots, cwd, minScore)
 	if err != nil {
-		return nil, err
+		return nil, config.Resolved{}, err
 	}
 	cfg := index.DefaultConfig()
-	if minScore > 0 {
-		cfg.MinScore = minScore
+	if resolved.MinScore > 0 {
+		cfg.MinScore = resolved.MinScore
 	}
-	return router.New(skills, cfg), nil
+	if len(resolved.Roots) == 0 {
+		return router.New(nil, cfg), resolved, nil
+	}
+	skills, err := store.Discover(store.Options{Roots: resolved.RootPaths(), UseCache: useCache})
+	if err != nil {
+		return nil, config.Resolved{}, err
+	}
+	return router.New(skills, cfg), resolved, nil
 }
 
 func runSearch(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -126,7 +152,7 @@ func runSearch(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		return 2
 	}
 
-	r, err := loadRouter(roots, *minScore, true)
+	r, _, err := loadRouter(roots, *cwdFlag, *minScore, true)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -174,7 +200,7 @@ func runLoad(args []string, stdout, stderr io.Writer) int {
 	}
 	name := fs.Arg(0)
 
-	r, err := loadRouter(roots, 0, true)
+	r, _, err := loadRouter(roots, "", 0, true)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -217,7 +243,7 @@ func runHook(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		fmt.Fprintln(stderr, "hook requires --harness")
 		return 2
 	}
-	r, err := loadRouter(roots, *minScore, true)
+	r, _, err := loadRouter(roots, "", *minScore, true)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -238,7 +264,7 @@ func runMCP(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	r, err := loadRouter(roots, *minScore, true)
+	r, _, err := loadRouter(roots, "", *minScore, true)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -273,14 +299,22 @@ func runEval(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	skills, err := store.Discover(store.Options{Roots: roots, UseCache: false})
+	resolved, err := resolveConfig(roots, "", *minScore)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+	var skills []skill.Skill
+	if len(resolved.Roots) > 0 {
+		skills, err = store.Discover(store.Options{Roots: resolved.RootPaths(), UseCache: false})
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
 	cfg := index.DefaultConfig()
-	if *minScore > 0 {
-		cfg.MinScore = *minScore
+	if resolved.MinScore > 0 {
+		cfg.MinScore = resolved.MinScore
 	}
 	modes := []index.Mode{index.ModeHybrid}
 	if *ablation {
@@ -320,7 +354,7 @@ func runBench(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	r, err := loadRouter(roots, 0, false)
+	r, _, err := loadRouter(roots, "", 0, false)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -373,6 +407,177 @@ func runInstallMetaSkill(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func runInit(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("init", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var roots stringList
+	fs.Var(&roots, "roots", "Skill root directories")
+	includeStdFlag := fs.Bool("include-standard", false, "Also include standard .agents/skills and ~/.skillpick/skills roots")
+	projectFlag := fs.Bool("project", false, "Write .skillpick.json in the current directory")
+	force := fs.Bool("force", false, "Overwrite an existing config file")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	includeStdSet := false
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "include-standard" {
+			includeStdSet = true
+		}
+	})
+	includeStd := *includeStdFlag
+	if !includeStdSet {
+		includeStd = len(roots) == 0
+	}
+
+	targetPath := config.DefaultUserConfigPath("")
+	if *projectFlag {
+		cwd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+		targetPath = filepath.Join(cwd, config.ProjectConfigFilename)
+	}
+	if strings.TrimSpace(targetPath) == "" {
+		fmt.Fprintln(stderr, "unable to determine config path")
+		return 1
+	}
+
+	cfg := config.FileConfig{
+		Roots:                roots,
+		IncludeStandardRoots: &includeStd,
+	}
+	if err := config.WriteFile(targetPath, cfg, *force); err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "Wrote skillpick config: %s\n", targetPath)
+	fmt.Fprintln(stdout, "Next: run `skillpick doctor` to verify active roots.")
+	return 0
+}
+
+func runSetup(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var roots stringList
+	fs.Var(&roots, "roots", "Optional skill root directories to embed in the snippet")
+	harness := fs.String("harness", "", "Target harness (claude, codex, cursor, antigravity)")
+	mode := fs.String("mode", "mcp", "Integration mode (mcp, hook)")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+
+	h := strings.ToLower(strings.TrimSpace(*harness))
+	switch hook.Harness(h) {
+	case hook.HarnessClaude, hook.HarnessCodex, hook.HarnessCursor, hook.HarnessAntigravity:
+	default:
+		fmt.Fprintln(stderr, "setup requires --harness <claude|codex|cursor|antigravity>")
+		return 2
+	}
+
+	m := strings.ToLower(strings.TrimSpace(*mode))
+	if m != "mcp" && m != "hook" {
+		fmt.Fprintln(stderr, "setup --mode must be mcp or hook")
+		return 2
+	}
+
+	snippet, targetHint, err := renderSetupSnippet(h, m, roots)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "Read-only snippet for %s (%s mode) -> %s\n", h, m, targetHint)
+	fmt.Fprintln(stdout, "Optional (~90 tokens): skillpick install-meta-skill --target <skills-dir>")
+	fmt.Fprintln(stdout)
+	fmt.Fprintln(stdout, snippet)
+	return 0
+}
+
+func renderSetupSnippet(harnessName, mode string, roots []string) (string, string, error) {
+	if mode == "mcp" {
+		mcpArgs := []string{"mcp"}
+		if len(roots) > 0 {
+			mcpArgs = append(mcpArgs, "--roots", strings.Join(roots, ","))
+		}
+		if harnessName == string(hook.HarnessCodex) {
+			rawArgs, _ := json.Marshal(mcpArgs)
+			snippet := fmt.Sprintf("[mcp_servers.skillpick]\ncommand = \"skillpick\"\nargs = %s", string(rawArgs))
+			return snippet, "~/.codex/config.toml", nil
+		}
+		payload := map[string]any{
+			"mcpServers": map[string]any{
+				"skillpick": map[string]any{
+					"command": "skillpick",
+					"args":    mcpArgs,
+				},
+			},
+		}
+		raw, err := json.MarshalIndent(payload, "", "  ")
+		if err != nil {
+			return "", "", err
+		}
+		targetHint := "~/.claude.json (or project .mcp.json)"
+		if harnessName == string(hook.HarnessCursor) {
+			targetHint = "~/.cursor/mcp.json"
+		} else if harnessName == string(hook.HarnessAntigravity) {
+			targetHint = "your Antigravity MCP config JSON"
+		}
+		return string(raw), targetHint, nil
+	}
+
+	cmd := "skillpick hook --harness " + harnessName
+	if len(roots) > 0 {
+		cmd += " --roots " + strings.Join(roots, ",")
+	}
+	var payload any
+	var targetHint string
+	switch hook.Harness(harnessName) {
+	case hook.HarnessClaude:
+		targetHint = "~/.claude/settings.json"
+		payload = map[string]any{
+			"hooks": map[string]any{
+				"UserPromptSubmit": []map[string]any{
+					{"hooks": []map[string]any{{"type": "command", "command": cmd}}},
+				},
+			},
+		}
+	case hook.HarnessCodex:
+		targetHint = "~/.codex/hooks.json"
+		payload = map[string]any{
+			"hooks": map[string]any{
+				"UserPromptSubmit": []map[string]any{
+					{"hooks": []map[string]any{{"type": "command", "command": cmd}}},
+				},
+			},
+		}
+	case hook.HarnessCursor:
+		targetHint = "~/.cursor/hooks.json"
+		payload = map[string]any{
+			"version": 1,
+			"hooks": map[string]any{
+				"beforeSubmitPrompt": []map[string]any{
+					{"command": cmd},
+				},
+			},
+		}
+	case hook.HarnessAntigravity:
+		targetHint = "your Antigravity hooks JSON"
+		payload = map[string]any{
+			"PreInvocation": []map[string]any{
+				{"command": cmd},
+			},
+		}
+	}
+	raw, err := json.MarshalIndent(payload, "", "  ")
+	if err != nil {
+		return "", "", err
+	}
+	return string(raw), targetHint, nil
+}
+
 func runDoctor(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("doctor", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -381,15 +586,42 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
-	effectiveRoots := []string(roots)
-	if len(effectiveRoots) == 0 {
-		effectiveRoots = store.DefaultRoots()
-	}
-	skills, err := store.Discover(store.Options{Roots: effectiveRoots, UseCache: false})
+	resolved, err := resolveConfig(roots, "", 0)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
+
+	userStatus := "not set"
+	if resolved.UserConfigFound {
+		userStatus = "found"
+	}
+	projStatus := "not set"
+	if resolved.ProjectConfigFound {
+		projStatus = "found"
+	}
+	fmt.Fprintf(stdout, "User config: %s (%s)\n", resolved.UserConfigPath, userStatus)
+	fmt.Fprintf(stdout, "Project config: %s (%s)\n", resolved.ProjectConfigPath, projStatus)
+
+	var skills []skill.Skill
+	if len(resolved.Roots) == 0 {
+		fmt.Fprintln(stdout, "Active roots (0): none — add skills to .agents/skills, pass --roots, or run `skillpick init`")
+	} else {
+		fmt.Fprintf(stdout, "Active roots (%d):\n", len(resolved.Roots))
+		for _, r := range resolved.Roots {
+			missingTag := ""
+			if !r.Exists {
+				missingTag = " [missing]"
+			}
+			fmt.Fprintf(stdout, "  - %s [%s]%s\n", r.Path, r.Source, missingTag)
+		}
+		skills, err = store.Discover(store.Options{Roots: resolved.RootPaths(), UseCache: false})
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
+
 	totalL1 := 0
 	missingDesc := 0
 	for _, sk := range skills {
@@ -398,7 +630,6 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 			missingDesc++
 		}
 	}
-	fmt.Fprintf(stdout, "Roots (%d): %s\n", len(effectiveRoots), strings.Join(effectiveRoots, ", "))
 	fmt.Fprintf(stdout, "Discovered skills: %d (always-on baseline ~%d tokens; routed overhead ~%d tokens + top-K)\n",
 		len(skills), totalL1, router.MetaSkillTokens)
 	fmt.Fprintf(stdout, "Skills missing description: %d\n", missingDesc)
