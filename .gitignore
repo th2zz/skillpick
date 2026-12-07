@@ -1,0 +1,8 @@
+bin/
+dist/
+/skillpick
+coverage.out
+*.test
+.DS_Store
+evals/*.out.*
+evals/*-report.*

@@ -1,0 +1,39 @@
+[[repos]]
+repo = "builtin"
+hooks = [
+  { id = "check-json" },
+  { id = "check-toml" },
+  { id = "check-merge-conflict" },
+  { id = "detect-private-key" },
+  { id = "trailing-whitespace" },
+  { id = "end-of-file-fixer" },
+]
+
+[[repos]]
+repo = "local"
+hooks = [
+  {
+    id = "gofmt-check",
+    name = "gofmt check",
+    entry = "sh -c 'bad=$(gofmt -l .); if [ -n \"$bad\" ]; then echo \"$bad\"; exit 1; fi'",
+    language = "system",
+    pass_filenames = false,
+    always_run = true,
+  },
+  {
+    id = "go-vet",
+    name = "go vet",
+    entry = "go vet ./...",
+    language = "system",
+    pass_filenames = false,
+    always_run = true,
+  },
+  {
+    id = "go-test-race",
+    name = "go test -race",
+    entry = "go test -race ./...",
+    language = "system",
+    pass_filenames = false,
+    always_run = true,
+  },
+]

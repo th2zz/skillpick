@@ -1,0 +1,398 @@
+{
+  "name": "oss-synthetic-40skills",
+  "cases": [
+    {
+      "id": "s01",
+      "query": "debug goroutine leak and mutex race in Go tests",
+      "expected": [
+        "go-concurrency"
+      ]
+    },
+    {
+      "id": "s02",
+      "query": "async tokio task hangs holding mutex across await",
+      "expected": [
+        "rust-async-tokio"
+      ]
+    },
+    {
+      "id": "s03",
+      "query": "fix strict mypy type errors and ruff formatting",
+      "expected": [
+        "python-typing-ruff"
+      ]
+    },
+    {
+      "id": "s04",
+      "query": "next.js app router client boundary and suspense streaming",
+      "expected": [
+        "react-server-components"
+      ]
+    },
+    {
+      "id": "s05",
+      "query": "replace any with zod schema validation in ts",
+      "expected": [
+        "typescript-strict"
+      ]
+    },
+    {
+      "id": "s06",
+      "query": "centralize dark mode color tokens in tailwind",
+      "expected": [
+        "tailwind-design-tokens"
+      ]
+    },
+    {
+      "id": "s07",
+      "query": "write resilient browser e2e checkout journey test",
+      "expected": [
+        "playwright-e2e"
+      ]
+    },
+    {
+      "id": "s08",
+      "query": "unit test reducer edge cases with vitest",
+      "expected": [
+        "vitest-unit-testing"
+      ]
+    },
+    {
+      "id": "s09",
+      "query": "audit modal keyboard focus trap and wcag contrast",
+      "expected": [
+        "web-accessibility-a11y"
+      ]
+    },
+    {
+      "id": "s10",
+      "query": "reduce lcp and cls layout shift during hydration",
+      "expected": [
+        "web-performance-vitals"
+      ]
+    },
+    {
+      "id": "s11",
+      "query": "slow postgres query doing sequential scan needs index",
+      "expected": [
+        "postgres-query-tuning"
+      ]
+    },
+    {
+      "id": "s12",
+      "query": "rename database column without locking production table",
+      "expected": [
+        "sql-schema-migrations"
+      ]
+    },
+    {
+      "id": "s13",
+      "query": "prevent cache stampede with ttl jitter in redis",
+      "expected": [
+        "redis-caching-patterns"
+      ]
+    },
+    {
+      "id": "s14",
+      "query": "solve n+1 resolver queries using dataloader",
+      "expected": [
+        "graphql-federation"
+      ]
+    },
+    {
+      "id": "s15",
+      "query": "safely evolve protobuf message tags and rpc deadlines",
+      "expected": [
+        "grpc-protobuf"
+      ]
+    },
+    {
+      "id": "s16",
+      "query": "generate typed rest sdk from openapi spec",
+      "expected": [
+        "openapi-contracts"
+      ]
+    },
+    {
+      "id": "s17",
+      "query": "implement pkce flow and verify oidc jwks signatures",
+      "expected": [
+        "oauth-oidc-auth"
+      ]
+    },
+    {
+      "id": "s18",
+      "query": "verify payment webhook signatures idempotently",
+      "expected": [
+        "stripe-webhooks-billing"
+      ]
+    },
+    {
+      "id": "s19",
+      "query": "shrink container image using multi-stage distroless build",
+      "expected": [
+        "docker-multistage"
+      ]
+    },
+    {
+      "id": "s20",
+      "query": "pod stuck in crashloopbackoff and oomkilled in k8s",
+      "expected": [
+        "kubernetes-debug"
+      ]
+    },
+    {
+      "id": "s21",
+      "query": "remote state lock conflict in terraform plan",
+      "expected": [
+        "terraform-state-modules"
+      ]
+    },
+    {
+      "id": "s22",
+      "query": "speed up github actions matrix ci with caching",
+      "expected": [
+        "github-actions-ci"
+      ]
+    },
+    {
+      "id": "s23",
+      "query": "high cardinality labels breaking prometheus histograms",
+      "expected": [
+        "prometheus-otel-observability"
+      ]
+    },
+    {
+      "id": "s24",
+      "query": "check git repo for leaked api keys before push",
+      "expected": [
+        "security-secret-scanning"
+      ]
+    },
+    {
+      "id": "s25",
+      "query": "create an isolated git checkout for parallel branch work",
+      "expected": [
+        "git-worktree-flow"
+      ]
+    },
+    {
+      "id": "s26",
+      "query": "find the commit that introduced this regression automatically",
+      "expected": [
+        "git-bisect-recovery"
+      ]
+    },
+    {
+      "id": "s27",
+      "query": "set up local pre-commit quality gates with prek",
+      "expected": [
+        "precommit-quality-gates"
+      ]
+    },
+    {
+      "id": "s28",
+      "query": "rewrite console.log calls across files using syntax tree",
+      "expected": [
+        "ast-structural-refactor"
+      ]
+    },
+    {
+      "id": "s29",
+      "query": "find all implementations of interface and rename symbol",
+      "expected": [
+        "lsp-symbol-navigation"
+      ]
+    },
+    {
+      "id": "s30",
+      "query": "remove unused code and duplicate abstractions safely",
+      "expected": [
+        "dead-code-cleanup"
+      ]
+    },
+    {
+      "id": "s31",
+      "query": "support tablet foldable list detail layout in compose",
+      "expected": [
+        "android-compose-layout"
+      ]
+    },
+    {
+      "id": "s32",
+      "query": "shrink apk size and tighten keep rules in r8",
+      "expected": [
+        "android-gradle-r8"
+      ]
+    },
+    {
+      "id": "s33",
+      "query": "deep link navigation path in swiftui app",
+      "expected": [
+        "ios-swiftui-navigation"
+      ]
+    },
+    {
+      "id": "s34",
+      "query": "measure recall and rubric scores for llm feature",
+      "expected": [
+        "llm-structured-evals"
+      ]
+    },
+    {
+      "id": "s35",
+      "query": "combine bm25 with dense embeddings using rrf",
+      "expected": [
+        "rag-hybrid-retrieval"
+      ]
+    },
+    {
+      "id": "s36",
+      "query": "add --json flag and clean exit codes to command line tool",
+      "expected": [
+        "cli-tui-design"
+      ]
+    },
+    {
+      "id": "s37",
+      "query": "compress noisy test logs without breaking json output",
+      "expected": [
+        "shell-output-filtering"
+      ]
+    },
+    {
+      "id": "s38",
+      "query": "add exponential backoff with jitter and retry-after handling",
+      "expected": [
+        "api-rate-limit-retry"
+      ]
+    },
+    {
+      "id": "s39",
+      "query": "compile rust handler to wasm for edge deployment",
+      "expected": [
+        "wasm-edge-workers"
+      ]
+    },
+    {
+      "id": "s40",
+      "query": "inspect systemd unit failure and port binding on linux",
+      "expected": [
+        "linux-systemd-debugging"
+      ]
+    },
+    {
+      "id": "s41",
+      "query": "my browser form test flakes when clicking submit button",
+      "cwd_signals": [
+        "playwright"
+      ],
+      "expected": [
+        "playwright-e2e"
+      ]
+    },
+    {
+      "id": "s42",
+      "query": "add a second working copy directory so two branches build together",
+      "expected": [
+        "git-worktree-flow"
+      ]
+    },
+    {
+      "id": "s43",
+      "query": "screen readers do not announce validation errors on dialog",
+      "expected": [
+        "web-accessibility-a11y"
+      ]
+    },
+    {
+      "id": "s44",
+      "query": "service keeps hitting rate limits when calling upstream api",
+      "expected": [
+        "api-rate-limit-retry"
+      ]
+    },
+    {
+      "id": "s45",
+      "query": "accidentally deleted a commit during rebase how to recover",
+      "expected": [
+        "git-bisect-recovery"
+      ]
+    },
+    {
+      "id": "n01",
+      "query": "hello good morning",
+      "negative": true
+    },
+    {
+      "id": "n02",
+      "query": "what is 17 * 24",
+      "negative": true
+    },
+    {
+      "id": "n03",
+      "query": "summarize what we decided in the last message",
+      "negative": true
+    },
+    {
+      "id": "n04",
+      "query": "fix typo in README sentence",
+      "negative": true
+    },
+    {
+      "id": "n05",
+      "query": "write a haiku about rainy days",
+      "negative": true
+    },
+    {
+      "id": "n06",
+      "query": "convert 3 hours into seconds",
+      "negative": true
+    },
+    {
+      "id": "n07",
+      "query": "explain the difference between stack and heap memory",
+      "negative": true
+    },
+    {
+      "id": "n08",
+      "query": "sort these 5 strings alphabetically",
+      "negative": true
+    },
+    {
+      "id": "n09",
+      "query": "thank you that worked nicely",
+      "negative": true
+    },
+    {
+      "id": "n10",
+      "query": "draft a polite status update email to my manager",
+      "negative": true
+    },
+    {
+      "id": "n11",
+      "query": "rename variable foo to bar in this snippet",
+      "negative": true
+    },
+    {
+      "id": "n12",
+      "query": "what does HTTP 418 mean",
+      "negative": true
+    },
+    {
+      "id": "n13",
+      "query": "translate this paragraph into Japanese",
+      "negative": true
+    },
+    {
+      "id": "n14",
+      "query": "why is the sky blue",
+      "negative": true
+    },
+    {
+      "id": "n15",
+      "query": "list the pros and cons of remote work",
+      "negative": true
+    }
+  ]
+}
