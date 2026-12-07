@@ -2,13 +2,13 @@
 
 All notable changes to `skillpick` are documented in this file.
 
-## [Unreleased]
+## [0.1.1] - 2026-12-07
 
 ### Fixed
 
-- Confined skill discovery (`internal/store`) to explicitly registered roots by resolving symlinked directories and `SKILL.md` targets before reading, while allowing shared symlinks targeting another registered root.
-- Preserved distinct skills sharing a `name` with deterministic unique IDs, `scope`/`source`/`path` provenance across CLI/MCP/hooks, and explicit disambiguation on `load_skill` / `skillpick load`.
-- Supported interspersed CLI flags before, after, or mixed with positional query/name arguments across all subcommands.
+- Added trust-scoped symlink confinement (`internal/store`): project roots, custom configs, and `--roots`/`SKILLPICK_ROOTS` strictly confine symlinks to registered roots, while user-home standard defaults (`~/.agents/skills`, `~/.skillpick/skills`) allow 1st-level user-placed skill directory symlinks while still confining their inner files.
+- Restored first-root-wins precedence (`project` overrides `user`) for duplicate skill names so routing stays clean without wasted top-K slots or agent retries, while reporting shadowed copies and skipped out-of-bounds symlinks transparently in `skillpick doctor` and attaching `scope`/`source`/`path` provenance across CLI, MCP, and hooks.
+- Supported interspersed CLI flags before, after, or mixed with positional query/name arguments across all subcommands (`skillpick load <name|path>` supported).
 
 ## [0.1.0] - 2026-12-07
 

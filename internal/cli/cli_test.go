@@ -189,7 +189,7 @@ func TestCLIInterspersedFlagsAndDuplicateNameDisambiguation(t *testing.T) {
 		t.Fatalf("unexpected interspersed load content: %q", out.String())
 	}
 
-	// Duplicate skill name search shows both distinct IDs, bare load fails with ambiguity, ID load succeeds.
+	// Duplicate skill name: earlier root wins cleanly, load works without retry errors, and doctor reports shadowed + skipped symlinks.
 	out.Reset()
 	errOut.Reset()
 	rootsArg := root1 + "," + root2
@@ -197,28 +197,39 @@ func TestCLIInterspersedFlagsAndDuplicateNameDisambiguation(t *testing.T) {
 		t.Fatalf("duplicate search failed (%d): %s", rc, errOut.String())
 	}
 	searchOut := out.String()
-	id1 := "deploy@custom:" + filepath.Base(root1)
-	id2 := "deploy@custom:" + filepath.Base(root2)
-	if !strings.Contains(searchOut, id1) || !strings.Contains(searchOut, id2) {
-		t.Fatalf("expected both duplicate IDs (%s, %s) in search output:\n%s", id1, id2, searchOut)
+	if !strings.Contains(searchOut, "Matched 1 skill(s)") || !strings.Contains(searchOut, "Project deploy checklist") {
+		t.Fatalf("expected root1 deploy to win cleanly once, got:\n%s", searchOut)
 	}
 
 	out.Reset()
 	errOut.Reset()
-	if rc := Run(context.Background(), []string{"load", "deploy", "--roots", rootsArg}, nil, &out, &errOut); rc == 0 {
-		t.Fatalf("expected ambiguous load to fail, stdout=%s", out.String())
+	if rc := Run(context.Background(), []string{"load", "deploy", "--roots", rootsArg}, nil, &out, &errOut); rc != 0 {
+		t.Fatalf("load by winning name failed (%d): %s", rc, errOut.String())
 	}
-	if !strings.Contains(errOut.String(), id1) || !strings.Contains(errOut.String(), id2) {
-		t.Fatalf("expected ambiguity list on stderr, got: %s", errOut.String())
+	if !strings.Contains(out.String(), "DEPLOY_COPY_1") {
+		t.Fatalf("expected DEPLOY_COPY_1, got: %s", out.String())
 	}
 
+	// Exact path still lets user inspect the shadowed copy directly if needed.
 	out.Reset()
 	errOut.Reset()
-	if rc := Run(context.Background(), []string{"load", id2, "--roots", rootsArg}, nil, &out, &errOut); rc != 0 {
-		t.Fatalf("load by ID failed (%d): %s", rc, errOut.String())
+	if rc := Run(context.Background(), []string{"load", "deploy", "--roots", root2}, nil, &out, &errOut); rc != 0 || !strings.Contains(out.String(), "DEPLOY_COPY_2") {
+		t.Fatalf("expected root2 explicit load to return DEPLOY_COPY_2, got rc=%d out=%s", rc, out.String())
 	}
-	if !strings.Contains(out.String(), "DEPLOY_COPY_2") {
-		t.Fatalf("expected DEPLOY_COPY_2, got: %s", out.String())
+
+	// Doctor surfaces shadowed skill and skipped external symlink transparently.
+	outside := t.TempDir()
+	writeSkill(outside, "ext-skill", "External secret skill", "EXT", "")
+	if err := os.Symlink(filepath.Join(outside, "ext-skill"), filepath.Join(root1, "ext-link")); err == nil {
+		out.Reset()
+		errOut.Reset()
+		if rc := Run(context.Background(), []string{"doctor", "--roots", rootsArg}, nil, &out, &errOut); rc != 0 {
+			t.Fatalf("doctor failed (%d): %s", rc, errOut.String())
+		}
+		docOut := out.String()
+		if !strings.Contains(docOut, "Shadowed skills: 1") || !strings.Contains(docOut, "Skipped out-of-bounds symlinks: 1") {
+			t.Fatalf("expected shadowed and skipped counts in doctor:\n%s", docOut)
+		}
 	}
 }
 

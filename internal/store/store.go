@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -14,13 +15,37 @@ import (
 	"github.com/th2zz/skillpick/internal/skill"
 )
 
-const cacheVersion = 2
+const cacheVersion = 3
 
-// RootSpec describes a configured root directory alongside optional provenance metadata.
+// RootSpec describes a configured root directory alongside trust and provenance metadata.
 type RootSpec struct {
+	Path                       string `json:"path"`
+	Source                     string `json:"source,omitempty"`
+	Scope                      string `json:"scope,omitempty"`
+	AllowExternalSkillSymlinks bool   `json:"allow_external_skill_symlinks,omitempty"`
+}
+
+// ShadowedSkill records a lower-precedence skill copy overridden by an earlier root's same-name skill.
+type ShadowedSkill struct {
+	Name        string `json:"name"`
+	Path        string `json:"path"`
+	Scope       string `json:"scope,omitempty"`
+	Source      string `json:"source,omitempty"`
+	WinnerPath  string `json:"winner_path"`
+	WinnerScope string `json:"winner_scope,omitempty"`
+}
+
+// SkippedSymlink records an out-of-bounds symlink skipped during confined discovery.
+type SkippedSymlink struct {
 	Path   string `json:"path"`
-	Source string `json:"source,omitempty"`
-	Scope  string `json:"scope,omitempty"`
+	Target string `json:"target"`
+	Root   string `json:"root"`
+}
+
+// Diagnostics reports shadowed skill names and skipped symlinks observed during discovery.
+type Diagnostics struct {
+	Shadowed []ShadowedSkill  `json:"shadowed,omitempty"`
+	Skipped  []SkippedSymlink `json:"skipped,omitempty"`
 }
 
 // Options configures skill discovery and optional disk caching.
@@ -39,16 +64,18 @@ type cachePayload struct {
 }
 
 type resolvedRoot struct {
-	display  string
-	realPath string
-	source   string
-	scope    string
+	display                    string
+	realPath                   string
+	source                     string
+	scope                      string
+	allowExternalSkillSymlinks bool
 }
 
 type discoveredFile struct {
-	absPath  string
-	realPath string
-	root     resolvedRoot
+	absPath       string
+	realPath      string
+	skillBoundary string
+	root          resolvedRoot
 }
 
 // StandardRootCandidates returns the ordered open and skillpick-owned standard skill directories.
@@ -102,15 +129,37 @@ func DefaultCachePath(roots []string) string {
 	return filepath.Join(dir, "skillpick", "index-"+key+".json")
 }
 
-// Discover walks the registered roots, confines symlink targets to those roots,
-// preserves distinct same-name skills with unique IDs, and caches parsed results.
+// Discover walks the configured roots and returns precedence-deduplicated skills sorted by name.
 func Discover(opts Options) ([]skill.Skill, error) {
+	skills, _, err := DiscoverWithDiagnostics(opts)
+	return skills, err
+}
+
+// DiscoverWithDiagnostics walks registered roots with trust-scoped symlink confinement,
+// applies first-root precedence for duplicate names, and reports shadowed skills and skipped symlinks.
+func DiscoverWithDiagnostics(opts Options) ([]skill.Skill, Diagnostics, error) {
+	var diag Diagnostics
 	specs := opts.RootSpecs
 	if len(specs) == 0 {
 		roots := opts.Roots
 		if len(roots) == 0 {
+			home, _ := os.UserHomeDir()
+			cwd, _ := os.Getwd()
 			for _, r := range DefaultRoots() {
-				specs = append(specs, RootSpec{Path: r, Source: "standard", Scope: "user"})
+				scope := "user"
+				allowExt := true
+				if cwd != "" && isWithinAnyRoot(r, []string{cwd}) {
+					scope = "project"
+					allowExt = false
+				} else if home != "" && !isWithinAnyRoot(r, []string{home}) {
+					allowExt = false
+				}
+				specs = append(specs, RootSpec{
+					Path:                       r,
+					Source:                     "standard",
+					Scope:                      scope,
+					AllowExternalSkillSymlinks: allowExt,
+				})
 			}
 		} else {
 			for _, r := range roots {
@@ -134,7 +183,7 @@ func Discover(opts Options) ([]skill.Skill, error) {
 		if err != nil {
 			absRoot = filepath.Clean(expanded)
 		}
-		rootKeyParts = append(rootKeyParts, absRoot+"|"+sp.Source+"|"+sp.Scope)
+		rootKeyParts = append(rootKeyParts, fmt.Sprintf("%s|%s|%s|%t", absRoot, sp.Source, sp.Scope, sp.AllowExternalSkillSymlinks))
 
 		info, err := os.Stat(absRoot)
 		if err != nil || !info.IsDir() {
@@ -145,10 +194,11 @@ func Discover(opts Options) ([]skill.Skill, error) {
 			continue
 		}
 		activeRoots = append(activeRoots, resolvedRoot{
-			display:  absRoot,
-			realPath: realRoot,
-			source:   sp.Source,
-			scope:    sp.Scope,
+			display:                    absRoot,
+			realPath:                   realRoot,
+			source:                     sp.Source,
+			scope:                      sp.Scope,
+			allowExternalSkillSymlinks: sp.AllowExternalSkillSymlinks,
 		})
 		allowedRoots = append(allowedRoots, realRoot)
 	}
@@ -156,16 +206,18 @@ func Discover(opts Options) ([]skill.Skill, error) {
 	var files []discoveredFile
 	seenRealPaths := make(map[string]struct{})
 	for _, rt := range activeRoots {
-		found := walkRootForSkills(rt.display, maxDepth, allowedRoots)
+		found, skipped := walkRootForSkills(rt, maxDepth, allowedRoots)
+		diag.Skipped = append(diag.Skipped, skipped...)
 		for _, f := range found {
 			if _, exists := seenRealPaths[f.realPath]; exists {
 				continue
 			}
 			seenRealPaths[f.realPath] = struct{}{}
 			files = append(files, discoveredFile{
-				absPath:  f.absPath,
-				realPath: f.realPath,
-				root:     rt,
+				absPath:       f.absPath,
+				realPath:      f.realPath,
+				skillBoundary: f.skillBoundary,
+				root:          rt,
 			})
 		}
 	}
@@ -184,10 +236,10 @@ func Discover(opts Options) ([]skill.Skill, error) {
 		}
 	}
 
-	result := make([]skill.Skill, 0, len(files))
+	byName := make(map[string]skill.Skill)
 	cacheMiss := false
 	for _, f := range files {
-		if !isWithinAnyRoot(f.realPath, allowedRoots) {
+		if !isWithinSkillOrAllowed(f.realPath, f.skillBoundary, allowedRoots) {
 			continue
 		}
 		info, err := os.Stat(f.realPath)
@@ -212,22 +264,28 @@ func Discover(opts Options) ([]skill.Skill, error) {
 		parsed.Root = f.root.display
 		parsed.Source = f.root.source
 		parsed.Scope = f.root.scope
-		result = append(result, parsed)
+
+		if winner, exists := byName[parsed.Name]; exists {
+			diag.Shadowed = append(diag.Shadowed, ShadowedSkill{
+				Name:        parsed.Name,
+				Path:        parsed.Path,
+				Scope:       parsed.Scope,
+				Source:      parsed.Source,
+				WinnerPath:  winner.Path,
+				WinnerScope: winner.Scope,
+			})
+			continue
+		}
+		byName[parsed.Name] = parsed
 	}
 
+	result := make([]skill.Skill, 0, len(byName))
+	for _, sk := range byName {
+		result = append(result, sk)
+	}
 	sort.Slice(result, func(i, j int) bool {
-		if result[i].Name != result[j].Name {
-			return result[i].Name < result[j].Name
-		}
-		if result[i].Scope != result[j].Scope {
-			return result[i].Scope < result[j].Scope
-		}
-		if result[i].Root != result[j].Root {
-			return result[i].Root < result[j].Root
-		}
-		return result[i].Path < result[j].Path
+		return result[i].Name < result[j].Name
 	})
-	skill.AssignIDs(result)
 
 	if opts.UseCache && cachePath != "" && (cacheMiss || len(cachedByPath) != len(result)) {
 		_ = writeCache(cachePath, cachePayload{
@@ -236,25 +294,27 @@ func Discover(opts Options) ([]skill.Skill, error) {
 			Skills:  result,
 		})
 	}
-	return result, nil
+	return result, diag, nil
 }
 
 type walkedFile struct {
-	absPath  string
-	realPath string
+	absPath       string
+	realPath      string
+	skillBoundary string
 }
 
-func walkRootForSkills(root string, maxDepth int, allowedRoots []string) []walkedFile {
+func walkRootForSkills(rt resolvedRoot, maxDepth int, allowedRoots []string) ([]walkedFile, []SkippedSymlink) {
 	var found []walkedFile
+	var skipped []SkippedSymlink
 	visitedDirs := make(map[string]struct{})
 
-	var visit func(dir string, depth int)
-	visit = func(dir string, depth int) {
+	var visit func(dir string, depth int, skillBoundary string)
+	visit = func(dir string, depth int, skillBoundary string) {
 		if depth > maxDepth {
 			return
 		}
 		realDir, err := filepath.EvalSymlinks(dir)
-		if err != nil || !isWithinAnyRoot(realDir, allowedRoots) {
+		if err != nil || !isWithinSkillOrAllowed(realDir, skillBoundary, allowedRoots) {
 			return
 		}
 		if _, seen := visitedDirs[realDir]; seen {
@@ -266,13 +326,27 @@ func walkRootForSkills(root string, maxDepth int, allowedRoots []string) []walke
 		if err != nil {
 			return
 		}
-		var subdirs []string
+		type nextDir struct {
+			path          string
+			skillBoundary string
+		}
+		var subdirs []nextDir
 		for _, entry := range entries {
 			name := entry.Name()
 			if name == "SKILL.md" {
 				cand := filepath.Join(dir, name)
 				realFile, err := filepath.EvalSymlinks(cand)
-				if err != nil || !isWithinAnyRoot(realFile, allowedRoots) {
+				if err != nil {
+					continue
+				}
+				if !isWithinSkillOrAllowed(realFile, skillBoundary, allowedRoots) {
+					if entry.Type()&fs.ModeSymlink != 0 {
+						skipped = append(skipped, SkippedSymlink{
+							Path:   cand,
+							Target: realFile,
+							Root:   rt.display,
+						})
+					}
 					continue
 				}
 				if info, err := os.Stat(realFile); err == nil && !info.IsDir() {
@@ -280,7 +354,11 @@ func walkRootForSkills(root string, maxDepth int, allowedRoots []string) []walke
 					if absErr != nil {
 						absFile = filepath.Clean(cand)
 					}
-					found = append(found, walkedFile{absPath: absFile, realPath: realFile})
+					found = append(found, walkedFile{
+						absPath:       absFile,
+						realPath:      realFile,
+						skillBoundary: skillBoundary,
+					})
 					return
 				}
 				continue
@@ -290,23 +368,52 @@ func walkRootForSkills(root string, maxDepth int, allowedRoots []string) []walke
 			}
 			full := filepath.Join(dir, name)
 			if entry.IsDir() {
-				subdirs = append(subdirs, full)
+				subdirs = append(subdirs, nextDir{path: full, skillBoundary: skillBoundary})
 				continue
 			}
 			if entry.Type()&fs.ModeSymlink != 0 {
-				if targetInfo, err := os.Stat(full); err == nil && targetInfo.IsDir() {
-					subdirs = append(subdirs, full)
+				targetInfo, err := os.Stat(full)
+				if err != nil || !targetInfo.IsDir() {
+					continue
 				}
+				realTarget, err := filepath.EvalSymlinks(full)
+				if err != nil {
+					continue
+				}
+				if isWithinSkillOrAllowed(realTarget, skillBoundary, allowedRoots) {
+					subdirs = append(subdirs, nextDir{path: full, skillBoundary: skillBoundary})
+					continue
+				}
+				// User-home standard roots allow 1st-level symlinked skill folders into user dotfiles/vaults,
+				// while keeping the inside of each linked skill confined to realTarget.
+				if depth == 0 && rt.allowExternalSkillSymlinks {
+					subdirs = append(subdirs, nextDir{path: full, skillBoundary: realTarget})
+					continue
+				}
+				skipped = append(skipped, SkippedSymlink{
+					Path:   full,
+					Target: realTarget,
+					Root:   rt.display,
+				})
 			}
 		}
-		sort.Strings(subdirs)
+		sort.Slice(subdirs, func(i, j int) bool {
+			return subdirs[i].path < subdirs[j].path
+		})
 		for _, sub := range subdirs {
-			visit(sub, depth+1)
+			visit(sub.path, depth+1, sub.skillBoundary)
 		}
 	}
 
-	visit(root, 0)
-	return found
+	visit(rt.display, 0, "")
+	return found, skipped
+}
+
+func isWithinSkillOrAllowed(resolvedPath, skillBoundary string, allowedRoots []string) bool {
+	if skillBoundary != "" && isWithinAnyRoot(resolvedPath, []string{skillBoundary}) {
+		return true
+	}
+	return isWithinAnyRoot(resolvedPath, allowedRoots)
 }
 
 func isWithinAnyRoot(resolvedPath string, allowedRoots []string) bool {

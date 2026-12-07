@@ -3,8 +3,6 @@ package router
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -16,11 +14,6 @@ import (
 
 // MetaSkillTokens is the estimated always-on Level-1 token cost of the skillpick meta-skill.
 const MetaSkillTokens = 90
-
-var (
-	ErrSkillNotFound  = errors.New("unknown skill")
-	ErrAmbiguousSkill = errors.New("ambiguous skill name")
-)
 
 // Request describes one skill routing query.
 type Request struct {
@@ -45,10 +38,9 @@ type Result struct {
 // Router routes user prompts and repository context to relevant skills.
 type Router struct {
 	skills         []skill.Skill
-	byID           map[string]skill.Skill
+	byName         map[string]skill.Skill
 	byPath         map[string]skill.Skill
 	byDir          map[string]skill.Skill
-	byName         map[string][]skill.Skill
 	retriever      index.Retriever
 	baselineTokens int
 }
@@ -58,25 +50,13 @@ func New(skills []skill.Skill, cfg index.Config) *Router {
 	copied := make([]skill.Skill, len(skills))
 	copy(copied, skills)
 
-	needsIDs := false
-	for _, sk := range copied {
-		if strings.TrimSpace(sk.ID) == "" {
-			needsIDs = true
-			break
-		}
-	}
-	if needsIDs {
-		skill.AssignIDs(copied)
-	}
-
-	byID := make(map[string]skill.Skill, len(copied))
+	byName := make(map[string]skill.Skill, len(copied))
 	byPath := make(map[string]skill.Skill, len(copied))
 	byDir := make(map[string]skill.Skill, len(copied))
-	byName := make(map[string][]skill.Skill, len(copied))
 	baseline := 0
 	for _, sk := range copied {
-		if sk.ID != "" {
-			byID[sk.ID] = sk
+		if _, exists := byName[sk.Name]; !exists {
+			byName[sk.Name] = sk
 		}
 		if p := cleanLookupPath(sk.Path); p != "" {
 			byPath[p] = sk
@@ -84,15 +64,13 @@ func New(skills []skill.Skill, cfg index.Config) *Router {
 		if d := cleanLookupPath(sk.Dir); d != "" {
 			byDir[d] = sk
 		}
-		byName[sk.Name] = append(byName[sk.Name], sk)
 		baseline += sk.Level1Tokens
 	}
 	return &Router{
 		skills:         copied,
-		byID:           byID,
+		byName:         byName,
 		byPath:         byPath,
 		byDir:          byDir,
-		byName:         byName,
 		retriever:      index.NewHybridRetriever(copied, cfg),
 		baselineTokens: baseline,
 	}
@@ -103,68 +81,24 @@ func (r *Router) Skills() []skill.Skill {
 	return r.skills
 }
 
-// Resolve resolves a skill by exact ID, file/directory path, or unique Name.
-func (r *Router) Resolve(ref string) (skill.Skill, []skill.Skill, error) {
+// Find returns a skill by exact name, SKILL.md path, or skill directory path.
+func (r *Router) Find(ref string) (skill.Skill, bool) {
 	trimmed := strings.TrimSpace(ref)
 	if trimmed == "" {
-		return skill.Skill{}, nil, fmt.Errorf("%w: empty reference", ErrSkillNotFound)
+		return skill.Skill{}, false
 	}
-	if sk, ok := r.byID[trimmed]; ok {
-		return sk, nil, nil
+	if sk, ok := r.byName[trimmed]; ok {
+		return sk, true
 	}
 	if clean := cleanLookupPath(trimmed); clean != "" {
 		if sk, ok := r.byPath[clean]; ok {
-			return sk, nil, nil
+			return sk, true
 		}
 		if sk, ok := r.byDir[clean]; ok {
-			return sk, nil, nil
+			return sk, true
 		}
 	}
-	matches := r.byName[trimmed]
-	switch len(matches) {
-	case 0:
-		return skill.Skill{}, nil, fmt.Errorf("%w: %s", ErrSkillNotFound, trimmed)
-	case 1:
-		return matches[0], nil, nil
-	default:
-		out := make([]skill.Skill, len(matches))
-		copy(out, matches)
-		return skill.Skill{}, out, fmt.Errorf("%w: %s", ErrAmbiguousSkill, trimmed)
-	}
-}
-
-// Find returns a skill by unambiguous reference (ID, path, or unique name).
-func (r *Router) Find(ref string) (skill.Skill, bool) {
-	sk, _, err := r.Resolve(ref)
-	return sk, err == nil
-}
-
-// DuplicateNames returns the count of skill names that have more than one distinct copy.
-func (r *Router) DuplicateNames() int {
-	dups := 0
-	for _, list := range r.byName {
-		if len(list) > 1 {
-			dups++
-		}
-	}
-	return dups
-}
-
-// DisambiguationHint formats candidate copies for callers encountering ErrAmbiguousSkill.
-func DisambiguationHint(name string, matches []skill.Skill) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "ambiguous skill name %q matches %d copies; load by exact id or path:\n", name, len(matches))
-	for _, sk := range matches {
-		fmt.Fprintf(&b, "- id=%s", sk.ID)
-		if sk.Scope != "" || sk.Source != "" {
-			fmt.Fprintf(&b, " [scope=%s source=%s]", nonEmptyOr(sk.Scope, "-"), nonEmptyOr(sk.Source, "-"))
-		}
-		if sk.Path != "" {
-			fmt.Fprintf(&b, " path=%s", sk.Path)
-		}
-		b.WriteByte('\n')
-	}
-	return strings.TrimRight(b.String(), "\n")
+	return skill.Skill{}, false
 }
 
 // Route ranks matching skills for req and records latency and token overhead.
@@ -209,11 +143,4 @@ func cleanLookupPath(p string) string {
 		return filepath.Clean(trimmed)
 	}
 	return abs
-}
-
-func nonEmptyOr(v, fallback string) string {
-	if strings.TrimSpace(v) == "" {
-		return fallback
-	}
-	return v
 }

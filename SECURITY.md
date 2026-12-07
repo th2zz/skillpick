@@ -8,7 +8,7 @@
 
 ## Local Execution & Path Confinement
 
-- `skillpick` discovery (`internal/store`) resolves symlinked directories and `SKILL.md` targets with `filepath.EvalSymlinks` before reading and skips anything whose real path escapes every explicitly registered root. Symlinks to shared skills inside another registered root are allowed and deduplicated by canonical path.
+- `skillpick` discovery (`internal/store`) resolves symlinked directories and `SKILL.md` targets with `filepath.EvalSymlinks` before reading. Project roots, `--roots`, `SKILLPICK_ROOTS`, and explicit config roots confine symlinks strictly to registered roots. User-home standard roots (`~/.agents/skills`, `~/.skillpick/skills`) allow 1st-level user-placed skill directory symlinks while strictly confining all inner files and rejecting nested escapes; `skillpick doctor` reports skipped symlinks explicitly.
 - `skillpick load` and the MCP `load_skill` tool normalize relative paths, resolve symlinks with `filepath.EvalSymlinks`, and reject any path escaping the target skill directory (`ErrPathEscape`).
 - `skillpick hook` handles malformed or oversized inputs defensively and emits valid harness no-op JSON rather than failing open with stack traces.
 - Optional HTTP embedding adapters (`OpenAIEmbedder`, `OllamaEmbedder`) are opt-in and never transmit skill files unless explicitly configured.

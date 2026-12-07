@@ -2,8 +2,6 @@ package router
 
 import (
 	"context"
-	"errors"
-	"strings"
 	"testing"
 
 	"github.com/th2zz/skillpick/internal/index"
@@ -29,8 +27,8 @@ func TestRouteTokenAccounting(t *testing.T) {
 	}
 }
 
-func TestResolveByNameIDPathAndAmbiguous(t *testing.T) {
-	skills := []skill.Skill{
+func TestFindByNamePathAndDir(t *testing.T) {
+	r := New([]skill.Skill{
 		{
 			Name:        "deploy",
 			Description: "Project deploy checklist",
@@ -38,48 +36,16 @@ func TestResolveByNameIDPathAndAmbiguous(t *testing.T) {
 			Source:      "project-config",
 			Dir:         "/tmp/proj/deploy",
 			Path:        "/tmp/proj/deploy/SKILL.md",
-			Root:        "/tmp/proj",
 		},
-		{
-			Name:        "deploy",
-			Description: "User deploy checklist",
-			Scope:       "user",
-			Source:      "user-config",
-			Dir:         "/tmp/user/deploy",
-			Path:        "/tmp/user/deploy/SKILL.md",
-			Root:        "/tmp/user",
-		},
-		{
-			Name:        "unique",
-			Description: "Single skill",
-			Dir:         "/tmp/user/unique",
-			Path:        "/tmp/user/unique/SKILL.md",
-		},
-	}
-	r := New(skills, index.DefaultConfig())
+	}, index.DefaultConfig())
 
-	if sk, _, err := r.Resolve("unique"); err != nil || sk.ID != "unique" {
-		t.Fatalf("expected unique resolution, got %+v err=%v", sk, err)
-	}
-
-	if _, matches, err := r.Resolve("deploy"); !errors.Is(err, ErrAmbiguousSkill) || len(matches) != 2 {
-		t.Fatalf("expected ErrAmbiguousSkill with 2 matches, got matches=%+v err=%v", matches, err)
-	} else {
-		hint := DisambiguationHint("deploy", matches)
-		if !strings.Contains(hint, "deploy@project") || !strings.Contains(hint, "deploy@user") {
-			t.Fatalf("expected both IDs in hint: %s", hint)
+	for _, ref := range []string{"deploy", "/tmp/proj/deploy/SKILL.md", "/tmp/proj/deploy"} {
+		sk, ok := r.Find(ref)
+		if !ok || sk.Name != "deploy" {
+			t.Fatalf("expected Find(%q) to succeed, got ok=%v sk=%+v", ref, ok, sk)
 		}
 	}
-
-	if sk, _, err := r.Resolve("deploy@project"); err != nil || sk.Description != "Project deploy checklist" {
-		t.Fatalf("expected resolve by ID deploy@project, got %+v err=%v", sk, err)
-	}
-
-	if sk, _, err := r.Resolve("/tmp/user/deploy/SKILL.md"); err != nil || sk.Description != "User deploy checklist" {
-		t.Fatalf("expected resolve by exact path, got %+v err=%v", sk, err)
-	}
-
-	if _, _, err := r.Resolve("missing"); !errors.Is(err, ErrSkillNotFound) {
-		t.Fatalf("expected ErrSkillNotFound, got %v", err)
+	if _, ok := r.Find("missing"); ok {
+		t.Fatalf("expected missing skill not found")
 	}
 }

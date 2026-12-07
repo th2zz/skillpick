@@ -103,9 +103,6 @@ func formatContext(res router.Result) string {
 	for _, m := range res.Matches {
 		sk := m.Skill
 		var meta []string
-		if sk.ID != "" && sk.ID != sk.Name {
-			meta = append(meta, "id="+sk.ID)
-		}
 		meta = append(meta, fmt.Sprintf("score=%.2f", m.Score))
 		if sk.Scope != "" {
 			meta = append(meta, "scope="+sk.Scope)
@@ -118,7 +115,7 @@ func formatContext(res router.Result) string {
 		}
 		fmt.Fprintf(&b, "- %s (%s): %s\n", sk.Name, strings.Join(meta, ", "), sk.Description)
 	}
-	b.WriteString("Read the matching SKILL.md (or call load_skill with the id/path when multiple copies share a name) before acting if applicable.")
+	b.WriteString("Read the matching SKILL.md (or call load_skill) before acting if applicable.")
 	return b.String()
 }
 

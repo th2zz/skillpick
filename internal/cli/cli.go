@@ -4,7 +4,6 @@ package cli
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -26,7 +25,7 @@ import (
 )
 
 // Version identifies the compiled skillpick release.
-var Version = "0.1.0"
+var Version = "0.1.1"
 
 type stringList []string
 
@@ -90,7 +89,7 @@ func printUsage(w io.Writer) {
 
 Usage:
   skillpick search <query> [--roots dir1,dir2] [--cwd dir] [--limit 3] [--mode hybrid] [--json]
-  skillpick load <name|id|path> [--resource relpath] [--roots dir1,dir2]
+  skillpick load <name|path> [--resource relpath] [--roots dir1,dir2]
   skillpick setup --harness <claude|codex|cursor|antigravity> [--mode mcp|hook] [--roots dir1,dir2]
   skillpick init [--roots dir1,dir2] [--include-standard] [--project] [--force]
   skillpick doctor [--roots dir1,dir2]
@@ -147,9 +146,10 @@ func toRootSpecs(resolved config.Resolved) []store.RootSpec {
 	specs := make([]store.RootSpec, 0, len(resolved.Roots))
 	for _, r := range resolved.Roots {
 		specs = append(specs, store.RootSpec{
-			Path:   r.Path,
-			Source: r.Source,
-			Scope:  r.Scope,
+			Path:                       r.Path,
+			Source:                     r.Source,
+			Scope:                      r.Scope,
+			AllowExternalSkillSymlinks: r.Source == "standard" && r.Scope == "user",
 		})
 	}
 	return specs
@@ -234,19 +234,12 @@ func runSearch(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	fmt.Fprintf(stdout, "Matched %d skill(s) in %d µs (baseline %d -> %d tokens):\n", len(res.Matches), res.LatencyMicros, res.BaselineTokens, res.RoutedTokens)
 	for i, m := range res.Matches {
 		sk := m.Skill
-		label := sk.Name
-		if sk.ID != "" && sk.ID != sk.Name {
-			label = sk.ID
-		}
 		prov := ""
 		if sk.Scope != "" || sk.Source != "" {
 			prov = fmt.Sprintf(" (%s/%s)", nonEmptyLabel(sk.Scope, "-"), nonEmptyLabel(sk.Source, "-"))
 		}
 		fmt.Fprintf(stdout, "%d. %-28s score=%.3f [lex=%.2f tri=%.2f exact=%.2f ctx=%.2f]%s %s\n",
-			i+1, label, m.Score, m.Breakdown.BM25F, m.Breakdown.Trigram, m.Breakdown.Exact, m.Breakdown.RepoBoost, prov, sk.Description)
-		if sk.ID != "" && sk.ID != sk.Name && sk.Path != "" {
-			fmt.Fprintf(stdout, "   path: %s\n", sk.Path)
-		}
+			i+1, sk.Name, m.Score, m.Breakdown.BM25F, m.Breakdown.Trigram, m.Breakdown.Exact, m.Breakdown.RepoBoost, prov, sk.Description)
 	}
 	return 0
 }
@@ -268,7 +261,7 @@ func runLoad(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	if fs.NArg() < 1 {
-		fmt.Fprintln(stderr, "load requires a skill name, id, or path")
+		fmt.Fprintln(stderr, "load requires a skill name or path")
 		return 2
 	}
 	name := fs.Arg(0)
@@ -278,12 +271,8 @@ func runLoad(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	sk, matches, err := r.Resolve(name)
-	if err != nil {
-		if errors.Is(err, router.ErrAmbiguousSkill) {
-			fmt.Fprintln(stderr, router.DisambiguationHint(name, matches))
-			return 1
-		}
+	sk, ok := r.Find(name)
+	if !ok {
 		fmt.Fprintf(stderr, "unknown skill: %s\n", name)
 		return 1
 	}
@@ -293,11 +282,7 @@ func runLoad(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		title := sk.Name
-		if sk.ID != "" && sk.ID != sk.Name {
-			title = fmt.Sprintf("%s (%s)", sk.Name, sk.ID)
-		}
-		fmt.Fprintf(stdout, "# %s\n\n%s\n", title, body)
+		fmt.Fprintf(stdout, "# %s\n\n%s\n", sk.Name, body)
 		return 0
 	}
 	content, err := skill.LoadResource(sk, *resource)
@@ -692,6 +677,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "Project config: %s (%s)\n", resolved.ProjectConfigPath, projStatus)
 
 	var skills []skill.Skill
+	var diag store.Diagnostics
 	if len(resolved.Roots) == 0 {
 		fmt.Fprintln(stdout, "Active roots (0): none — add skills to .agents/skills, pass --roots, or run `skillpick init`")
 	} else {
@@ -703,7 +689,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 			}
 			fmt.Fprintf(stdout, "  - %s [%s, scope=%s]%s\n", r.Path, r.Source, nonEmptyLabel(r.Scope, "-"), missingTag)
 		}
-		skills, err = store.Discover(store.Options{RootSpecs: toRootSpecs(resolved), UseCache: false})
+		skills, diag, err = store.DiscoverWithDiagnostics(store.Options{RootSpecs: toRootSpecs(resolved), UseCache: false})
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
@@ -712,23 +698,23 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 
 	totalL1 := 0
 	missingDesc := 0
-	nameCounts := make(map[string]int, len(skills))
 	for _, sk := range skills {
 		totalL1 += sk.Level1Tokens
 		if strings.TrimSpace(sk.Description) == "" {
 			missingDesc++
 		}
-		nameCounts[sk.Name]++
-	}
-	dupNames := 0
-	for _, c := range nameCounts {
-		if c > 1 {
-			dupNames++
-		}
 	}
 	fmt.Fprintf(stdout, "Discovered skills: %d (always-on baseline ~%d tokens; routed overhead ~%d tokens + top-K)\n",
 		len(skills), totalL1, router.MetaSkillTokens)
 	fmt.Fprintf(stdout, "Skills missing description: %d\n", missingDesc)
-	fmt.Fprintf(stdout, "Duplicate skill names: %d\n", dupNames)
+	fmt.Fprintf(stdout, "Shadowed skills: %d\n", len(diag.Shadowed))
+	for _, sh := range diag.Shadowed {
+		fmt.Fprintf(stdout, "  - %s: %s [%s] overridden by %s [%s]\n",
+			sh.Name, sh.Path, nonEmptyLabel(sh.Scope, "-"), sh.WinnerPath, nonEmptyLabel(sh.WinnerScope, "-"))
+	}
+	fmt.Fprintf(stdout, "Skipped out-of-bounds symlinks: %d\n", len(diag.Skipped))
+	for _, sk := range diag.Skipped {
+		fmt.Fprintf(stdout, "  - %s -> %s (outside registered root %s)\n", sk.Path, sk.Target, sk.Root)
+	}
 	return 0
 }
