@@ -24,8 +24,8 @@ Coding agents implementing the Agent Skills (`SKILL.md`) format inject Level-1 m
 | Package | Responsibility |
 | --- | --- |
 | `internal/config` | Resolve 4-tier privacy-first roots (`--roots` > `SKILLPICK_ROOTS` > `.skillpick.json` / `~/.config/skillpick/config.json` > standard `.agents/skills` & `~/.skillpick/skills`) without reading vendor configs. |
-| `internal/skill` | Parse `SKILL.md` frontmatter, headings, body, Level-3 resource tree; enforce path-traversal confinement on resource reads. |
-| `internal/store` | Multi-root skill discovery (flat + nested pack roots), deterministic deduplication, standard open root candidates, mtime/size-fingerprinted disk cache. |
+| `internal/skill` | Parse `SKILL.md` frontmatter, headings, body, Level-3 resource tree; assign deterministic unique IDs for same-name skills; enforce path-traversal confinement on resource reads. |
+| `internal/store` | Multi-root skill discovery (flat + nested pack roots), symlink target confinement to registered roots, canonical-path deduplication preserving distinct same-name copies, mtime/size-fingerprinted v2 disk cache. |
 | `internal/context` | Bounded `cwd` inspection (root + 1 level) for stack markers (`Cargo.toml`, `go.mod`, `package.json`, `build.gradle.kts`, `prek.toml`, etc.) and injectable eval signals. |
 | `internal/index` | Technical tokenizer, multi-field BM25F, character 3-gram TF-IDF cosine, optional HTTP `VectorEmbedder` (`OpenAI` / `Ollama`), and selectable retrieval modes for ablations. |
 | `internal/router` | Combines index + context signals into ranked matches, score breakdowns, abstention decisions, and token-savings telemetry. |
@@ -40,6 +40,7 @@ Coding agents implementing the Agent Skills (`SKILL.md`) format inject Level-1 m
 - **No third-party config scraping:** `skillpick` never parses external agent config files (`~/.claude/settings.json`, `~/.codex/config.toml`, etc.) and never scans vendor-private skill directories (`.claude`, `.codex`, `.gemini`, `.cursor`) unless the user explicitly configures them.
 - **4-tier precedence:** `--roots` flag > `SKILLPICK_ROOTS` env > optional `.skillpick.json` + `~/.config/skillpick/config.json` > standard existing open/owned defaults (`./.agents/skills`, `~/.agents/skills`, `~/.skillpick/skills`).
 - **Explicit override semantics:** Passing `--roots`, setting `SKILLPICK_ROOTS`, or listing custom `"roots"` in config disables standard defaults unless `"include_standard_roots": true` is also set.
+- **Symlink root confinement & duplicate-name preservation:** Discovery resolves symlinked directories and `SKILL.md` files before reading, rejecting targets outside registered roots (while allowing shared symlinks whose target lives inside another registered root). Distinct physical skills sharing a `name` are preserved with `scope`, `source`, `path`, and unique `id`, rather than silently overwriting earlier/later copies.
 - **Read-only onboarding (`setup`):** `skillpick setup` prints harness snippets without modifying user harness files on disk.
 
 ## 5. Retrieval & Scoring Contract

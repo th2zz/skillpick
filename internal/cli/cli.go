@@ -4,6 +4,7 @@ package cli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -89,7 +90,7 @@ func printUsage(w io.Writer) {
 
 Usage:
   skillpick search <query> [--roots dir1,dir2] [--cwd dir] [--limit 3] [--mode hybrid] [--json]
-  skillpick load <name> [--resource relpath] [--roots dir1,dir2]
+  skillpick load <name|id|path> [--resource relpath] [--roots dir1,dir2]
   skillpick setup --harness <claude|codex|cursor|antigravity> [--mode mcp|hook] [--roots dir1,dir2]
   skillpick init [--roots dir1,dir2] [--include-standard] [--project] [--force]
   skillpick doctor [--roots dir1,dir2]
@@ -99,6 +100,59 @@ Usage:
   skillpick bench [--roots dir1,dir2] [--iterations 500]
   skillpick install-meta-skill --target <skills-dir>
   skillpick version`)
+}
+
+// parseFlagsInterspersed allows flags before, after, or mixed with positional arguments.
+func parseFlagsInterspersed(fs *flag.FlagSet, args []string) error {
+	flagArgs := make([]string, 0, len(args))
+	posArgs := make([]string, 0, len(args))
+
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		if arg == "--" {
+			posArgs = append(posArgs, args[i:]...)
+			break
+		}
+		if !strings.HasPrefix(arg, "-") || arg == "-" {
+			posArgs = append(posArgs, arg)
+			continue
+		}
+
+		name := strings.TrimLeft(arg, "-")
+		if eq := strings.IndexByte(name, '='); eq >= 0 {
+			flagArgs = append(flagArgs, arg)
+			continue
+		}
+
+		flagArgs = append(flagArgs, arg)
+		isBool := false
+		if f := fs.Lookup(name); f != nil {
+			if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); ok && bf.IsBoolFlag() {
+				isBool = true
+			}
+		}
+		if !isBool && i+1 < len(args) {
+			i++
+			flagArgs = append(flagArgs, args[i])
+		}
+	}
+
+	reordered := make([]string, 0, len(flagArgs)+len(posArgs))
+	reordered = append(reordered, flagArgs...)
+	reordered = append(reordered, posArgs...)
+	return fs.Parse(reordered)
+}
+
+func toRootSpecs(resolved config.Resolved) []store.RootSpec {
+	specs := make([]store.RootSpec, 0, len(resolved.Roots))
+	for _, r := range resolved.Roots {
+		specs = append(specs, store.RootSpec{
+			Path:   r.Path,
+			Source: r.Source,
+			Scope:  r.Scope,
+		})
+	}
+	return specs
 }
 
 func resolveConfig(flagRoots []string, cwd string, minScore float64) (config.Resolved, error) {
@@ -125,7 +179,7 @@ func loadRouter(roots []string, cwd string, minScore float64, useCache bool) (*r
 	if len(resolved.Roots) == 0 {
 		return router.New(nil, cfg), resolved, nil
 	}
-	skills, err := store.Discover(store.Options{Roots: resolved.RootPaths(), UseCache: useCache})
+	skills, err := store.Discover(store.Options{RootSpecs: toRootSpecs(resolved), UseCache: useCache})
 	if err != nil {
 		return nil, config.Resolved{}, err
 	}
@@ -143,7 +197,7 @@ func runSearch(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	mode := fs.String("mode", string(index.ModeHybrid), "Retrieval mode")
 	minScore := fs.Float64("min-score", 0, "Override abstention score threshold")
 	asJSON := fs.Bool("json", false, "Emit JSON output")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return 2
 	}
 	query := strings.TrimSpace(strings.Join(fs.Args(), " "))
@@ -179,10 +233,29 @@ func runSearch(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	}
 	fmt.Fprintf(stdout, "Matched %d skill(s) in %d µs (baseline %d -> %d tokens):\n", len(res.Matches), res.LatencyMicros, res.BaselineTokens, res.RoutedTokens)
 	for i, m := range res.Matches {
-		fmt.Fprintf(stdout, "%d. %-28s score=%.3f [lex=%.2f tri=%.2f exact=%.2f ctx=%.2f] %s\n",
-			i+1, m.Skill.Name, m.Score, m.Breakdown.BM25F, m.Breakdown.Trigram, m.Breakdown.Exact, m.Breakdown.RepoBoost, m.Skill.Description)
+		sk := m.Skill
+		label := sk.Name
+		if sk.ID != "" && sk.ID != sk.Name {
+			label = sk.ID
+		}
+		prov := ""
+		if sk.Scope != "" || sk.Source != "" {
+			prov = fmt.Sprintf(" (%s/%s)", nonEmptyLabel(sk.Scope, "-"), nonEmptyLabel(sk.Source, "-"))
+		}
+		fmt.Fprintf(stdout, "%d. %-28s score=%.3f [lex=%.2f tri=%.2f exact=%.2f ctx=%.2f]%s %s\n",
+			i+1, label, m.Score, m.Breakdown.BM25F, m.Breakdown.Trigram, m.Breakdown.Exact, m.Breakdown.RepoBoost, prov, sk.Description)
+		if sk.ID != "" && sk.ID != sk.Name && sk.Path != "" {
+			fmt.Fprintf(stdout, "   path: %s\n", sk.Path)
+		}
 	}
 	return 0
+}
+
+func nonEmptyLabel(v, fallback string) string {
+	if strings.TrimSpace(v) == "" {
+		return fallback
+	}
+	return v
 }
 
 func runLoad(args []string, stdout, stderr io.Writer) int {
@@ -191,11 +264,11 @@ func runLoad(args []string, stdout, stderr io.Writer) int {
 	var roots stringList
 	fs.Var(&roots, "roots", "Skill root directories")
 	resource := fs.String("resource", "", "Relative Level-3 resource file")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return 2
 	}
 	if fs.NArg() < 1 {
-		fmt.Fprintln(stderr, "load requires a skill name")
+		fmt.Fprintln(stderr, "load requires a skill name, id, or path")
 		return 2
 	}
 	name := fs.Arg(0)
@@ -205,8 +278,12 @@ func runLoad(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
-	sk, ok := r.Find(name)
-	if !ok {
+	sk, matches, err := r.Resolve(name)
+	if err != nil {
+		if errors.Is(err, router.ErrAmbiguousSkill) {
+			fmt.Fprintln(stderr, router.DisambiguationHint(name, matches))
+			return 1
+		}
 		fmt.Fprintf(stderr, "unknown skill: %s\n", name)
 		return 1
 	}
@@ -216,7 +293,11 @@ func runLoad(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, err)
 			return 1
 		}
-		fmt.Fprintf(stdout, "# %s\n\n%s\n", sk.Name, body)
+		title := sk.Name
+		if sk.ID != "" && sk.ID != sk.Name {
+			title = fmt.Sprintf("%s (%s)", sk.Name, sk.ID)
+		}
+		fmt.Fprintf(stdout, "# %s\n\n%s\n", title, body)
 		return 0
 	}
 	content, err := skill.LoadResource(sk, *resource)
@@ -236,7 +317,7 @@ func runHook(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 	harness := fs.String("harness", "", "Target harness (claude, codex, antigravity, cursor)")
 	limit := fs.Int("limit", 3, "Max injected skills")
 	minScore := fs.Float64("min-score", 0, "Override abstention score threshold")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return 2
 	}
 	if *harness == "" {
@@ -261,7 +342,7 @@ func runMCP(ctx context.Context, args []string, stdin io.Reader, stdout, stderr 
 	var roots stringList
 	fs.Var(&roots, "roots", "Skill root directories")
 	minScore := fs.Float64("min-score", 0, "Override abstention score threshold")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return 2
 	}
 	r, _, err := loadRouter(roots, "", *minScore, true)
@@ -287,7 +368,7 @@ func runEval(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	outMD := fs.String("out-md", "", "Optional path to write Markdown report")
 	outJSON := fs.String("out-json", "", "Optional path to write JSON report")
 	minScore := fs.Float64("min-score", 0, "Override abstention score threshold")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return 2
 	}
 	if *datasetPath == "" {
@@ -306,7 +387,7 @@ func runEval(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	}
 	var skills []skill.Skill
 	if len(resolved.Roots) > 0 {
-		skills, err = store.Discover(store.Options{Roots: resolved.RootPaths(), UseCache: false})
+		skills, err = store.Discover(store.Options{RootSpecs: toRootSpecs(resolved), UseCache: false})
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
@@ -351,7 +432,7 @@ func runBench(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 	var roots stringList
 	fs.Var(&roots, "roots", "Skill root directories")
 	iterations := fs.Int("iterations", 500, "Number of routing iterations")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return 2
 	}
 	r, _, err := loadRouter(roots, "", 0, false)
@@ -391,7 +472,7 @@ func runInstallMetaSkill(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("install-meta-skill", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	target := fs.String("target", "", "Target harness skills directory")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return 2
 	}
 	if *target == "" {
@@ -415,7 +496,7 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 	includeStdFlag := fs.Bool("include-standard", false, "Also include standard .agents/skills and ~/.skillpick/skills roots")
 	projectFlag := fs.Bool("project", false, "Write .skillpick.json in the current directory")
 	force := fs.Bool("force", false, "Overwrite an existing config file")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return 2
 	}
 
@@ -465,7 +546,7 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&roots, "roots", "Optional skill root directories to embed in the snippet")
 	harness := fs.String("harness", "", "Target harness (claude, codex, cursor, antigravity)")
 	mode := fs.String("mode", "mcp", "Integration mode (mcp, hook)")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return 2
 	}
 
@@ -590,7 +671,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	var roots stringList
 	fs.Var(&roots, "roots", "Skill root directories")
-	if err := fs.Parse(args); err != nil {
+	if err := parseFlagsInterspersed(fs, args); err != nil {
 		return 2
 	}
 	resolved, err := resolveConfig(roots, "", 0)
@@ -620,9 +701,9 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 			if !r.Exists {
 				missingTag = " [missing]"
 			}
-			fmt.Fprintf(stdout, "  - %s [%s]%s\n", r.Path, r.Source, missingTag)
+			fmt.Fprintf(stdout, "  - %s [%s, scope=%s]%s\n", r.Path, r.Source, nonEmptyLabel(r.Scope, "-"), missingTag)
 		}
-		skills, err = store.Discover(store.Options{Roots: resolved.RootPaths(), UseCache: false})
+		skills, err = store.Discover(store.Options{RootSpecs: toRootSpecs(resolved), UseCache: false})
 		if err != nil {
 			fmt.Fprintln(stderr, err)
 			return 1
@@ -631,14 +712,23 @@ func runDoctor(args []string, stdout, stderr io.Writer) int {
 
 	totalL1 := 0
 	missingDesc := 0
+	nameCounts := make(map[string]int, len(skills))
 	for _, sk := range skills {
 		totalL1 += sk.Level1Tokens
 		if strings.TrimSpace(sk.Description) == "" {
 			missingDesc++
 		}
+		nameCounts[sk.Name]++
+	}
+	dupNames := 0
+	for _, c := range nameCounts {
+		if c > 1 {
+			dupNames++
+		}
 	}
 	fmt.Fprintf(stdout, "Discovered skills: %d (always-on baseline ~%d tokens; routed overhead ~%d tokens + top-K)\n",
 		len(skills), totalL1, router.MetaSkillTokens)
 	fmt.Fprintf(stdout, "Skills missing description: %d\n", missingDesc)
+	fmt.Fprintf(stdout, "Duplicate skill names: %d\n", dupNames)
 	return 0
 }

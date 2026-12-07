@@ -226,7 +226,13 @@ func (r *HybridRetriever) Search(ctx context.Context, query string, repo repocon
 		if candidates[i].Score != candidates[j].Score {
 			return candidates[i].Score > candidates[j].Score
 		}
-		return candidates[i].Skill.Name < candidates[j].Skill.Name
+		if candidates[i].Skill.Name != candidates[j].Skill.Name {
+			return candidates[i].Skill.Name < candidates[j].Skill.Name
+		}
+		if candidates[i].Skill.ID != candidates[j].Skill.ID {
+			return candidates[i].Skill.ID < candidates[j].Skill.ID
+		}
+		return candidates[i].Skill.Path < candidates[j].Skill.Path
 	})
 
 	if len(candidates) == 0 || candidates[0].Score < r.cfg.MinScore {

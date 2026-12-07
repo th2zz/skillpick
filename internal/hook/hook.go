@@ -101,9 +101,24 @@ func formatContext(res router.Result) string {
 	var b strings.Builder
 	b.WriteString("[skillpick] Relevant local skills for this prompt:\n")
 	for _, m := range res.Matches {
-		fmt.Fprintf(&b, "- %s (score %.2f, path: %s): %s\n", m.Skill.Name, m.Score, m.Skill.Path, m.Skill.Description)
+		sk := m.Skill
+		var meta []string
+		if sk.ID != "" && sk.ID != sk.Name {
+			meta = append(meta, "id="+sk.ID)
+		}
+		meta = append(meta, fmt.Sprintf("score=%.2f", m.Score))
+		if sk.Scope != "" {
+			meta = append(meta, "scope="+sk.Scope)
+		}
+		if sk.Source != "" {
+			meta = append(meta, "source="+sk.Source)
+		}
+		if sk.Path != "" {
+			meta = append(meta, "path="+sk.Path)
+		}
+		fmt.Fprintf(&b, "- %s (%s): %s\n", sk.Name, strings.Join(meta, ", "), sk.Description)
 	}
-	b.WriteString("Read the matching SKILL.md (or call load_skill) before acting if applicable.")
+	b.WriteString("Read the matching SKILL.md (or call load_skill with the id/path when multiple copies share a name) before acting if applicable.")
 	return b.String()
 }
 

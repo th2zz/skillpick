@@ -73,3 +73,71 @@ func TestMCPStdioRoundTrip(t *testing.T) {
 		t.Fatalf("expected isError=true for traversal attempt: %v", errResp)
 	}
 }
+
+func TestMCPDisambiguatesDuplicateSkillNames(t *testing.T) {
+	r := router.New([]skill.Skill{
+		{
+			Name:         "deploy",
+			Description:  "Deploy staging service from project config.",
+			Body:         "PROJECT DEPLOY BODY",
+			Scope:        "project",
+			Source:       "project-config",
+			Dir:          "/tmp/proj/deploy",
+			Path:         "/tmp/proj/deploy/SKILL.md",
+			Root:         "/tmp/proj",
+			Level1Tokens: 30,
+		},
+		{
+			Name:         "deploy",
+			Description:  "Deploy production cluster from user vault.",
+			Body:         "USER DEPLOY BODY",
+			Scope:        "user",
+			Source:       "user-config",
+			Dir:          "/tmp/user/deploy",
+			Path:         "/tmp/user/deploy/SKILL.md",
+			Root:         "/tmp/user",
+			Level1Tokens: 30,
+		},
+	}, index.DefaultConfig())
+
+	reqs := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_skills","arguments":{"query":"deploy service"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"load_skill","arguments":{"name":"deploy"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"load_skill","arguments":{"id":"deploy@project"}}}`,
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	srv := &Server{Router: r, Version: "0.1.0"}
+	if err := srv.Serve(context.Background(), strings.NewReader(reqs), &out); err != nil {
+		t.Fatal(err)
+	}
+
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("expected 3 responses, got %d:\n%s", len(lines), out.String())
+	}
+
+	var searchResp, ambigResp, idLoadResp map[string]any
+	_ = json.Unmarshal([]byte(lines[0]), &searchResp)
+	_ = json.Unmarshal([]byte(lines[1]), &ambigResp)
+	_ = json.Unmarshal([]byte(lines[2]), &idLoadResp)
+
+	searchText := searchResp["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(searchText, "id=deploy@project") || !strings.Contains(searchText, "id=deploy@user") ||
+		!strings.Contains(searchText, "scope=project") || !strings.Contains(searchText, "scope=user") {
+		t.Fatalf("expected both disambiguated copies in search output:\n%s", searchText)
+	}
+
+	if isErr, _ := ambigResp["result"].(map[string]any)["isError"].(bool); !isErr {
+		t.Fatalf("expected isError=true for ambiguous load_skill(name=deploy)")
+	}
+	ambigText := ambigResp["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(ambigText, "deploy@project") || !strings.Contains(ambigText, "deploy@user") {
+		t.Fatalf("expected ambiguity guidance listing both IDs:\n%s", ambigText)
+	}
+
+	idLoadText := idLoadResp["result"].(map[string]any)["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(idLoadText, "PROJECT DEPLOY BODY") {
+		t.Fatalf("expected project deploy body when loaded by id, got:\n%s", idLoadText)
+	}
+}

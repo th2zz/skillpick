@@ -25,6 +25,7 @@ type FileConfig struct {
 type ResolvedRoot struct {
 	Path   string `json:"path"`
 	Source string `json:"source"`
+	Scope  string `json:"scope,omitempty"`
 	Exists bool   `json:"exists"`
 }
 
@@ -160,6 +161,7 @@ func Resolve(opts ResolveOptions) (Resolved, error) {
 		res.Roots = append(res.Roots, ResolvedRoot{
 			Path:   abs,
 			Source: source,
+			Scope:  inferScope(abs, source, cwd),
 			Exists: exists,
 		})
 	}
@@ -253,4 +255,36 @@ func resolvePath(raw, cwd, home string) string {
 		return filepath.Clean(expanded)
 	}
 	return abs
+}
+
+func inferScope(absPath, source, cwd string) string {
+	if source == "project-config" || isWithinDir(absPath, cwd) {
+		return "project"
+	}
+	if source == "user-config" || source == "standard" {
+		return "user"
+	}
+	return "custom"
+}
+
+func isWithinDir(path, dir string) bool {
+	if strings.TrimSpace(path) == "" || strings.TrimSpace(dir) == "" {
+		return false
+	}
+	cleanDir, err := filepath.Abs(dir)
+	if err != nil {
+		cleanDir = filepath.Clean(dir)
+	}
+	cleanPath, err := filepath.Abs(path)
+	if err != nil {
+		cleanPath = filepath.Clean(path)
+	}
+	if cleanPath == cleanDir {
+		return true
+	}
+	prefix := cleanDir
+	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+		prefix += string(filepath.Separator)
+	}
+	return strings.HasPrefix(cleanPath, prefix)
 }

@@ -1,4 +1,4 @@
-// Package store discovers, deduplicates, and caches skills across filesystem roots.
+// Package store discovers, confines, deduplicates, and caches skills across registered filesystem roots.
 package store
 
 import (
@@ -14,9 +14,19 @@ import (
 	"github.com/th2zz/skillpick/internal/skill"
 )
 
+const cacheVersion = 2
+
+// RootSpec describes a configured root directory alongside optional provenance metadata.
+type RootSpec struct {
+	Path   string `json:"path"`
+	Source string `json:"source,omitempty"`
+	Scope  string `json:"scope,omitempty"`
+}
+
 // Options configures skill discovery and optional disk caching.
 type Options struct {
 	Roots     []string
+	RootSpecs []RootSpec
 	CacheFile string
 	MaxDepth  int
 	UseCache  bool
@@ -26,6 +36,19 @@ type cachePayload struct {
 	Version int           `json:"version"`
 	RootKey string        `json:"root_key"`
 	Skills  []skill.Skill `json:"skills"`
+}
+
+type resolvedRoot struct {
+	display  string
+	realPath string
+	source   string
+	scope    string
+}
+
+type discoveredFile struct {
+	absPath  string
+	realPath string
+	root     resolvedRoot
 }
 
 // StandardRootCandidates returns the ordered open and skillpick-owned standard skill directories.
@@ -79,83 +102,136 @@ func DefaultCachePath(roots []string) string {
 	return filepath.Join(dir, "skillpick", "index-"+key+".json")
 }
 
-// Discover walks the configured roots and returns deduplicated skills sorted by name.
+// Discover walks the registered roots, confines symlink targets to those roots,
+// preserves distinct same-name skills with unique IDs, and caches parsed results.
 func Discover(opts Options) ([]skill.Skill, error) {
-	roots := opts.Roots
-	if len(roots) == 0 {
-		roots = DefaultRoots()
+	specs := opts.RootSpecs
+	if len(specs) == 0 {
+		roots := opts.Roots
+		if len(roots) == 0 {
+			for _, r := range DefaultRoots() {
+				specs = append(specs, RootSpec{Path: r, Source: "standard", Scope: "user"})
+			}
+		} else {
+			for _, r := range roots {
+				specs = append(specs, RootSpec{Path: r})
+			}
+		}
 	}
+
 	maxDepth := opts.MaxDepth
 	if maxDepth <= 0 {
 		maxDepth = 4
 	}
 
-	var skillMDs []string
-	for _, rawRoot := range roots {
-		root := ExpandUser(rawRoot)
-		info, err := os.Stat(root)
+	activeRoots := make([]resolvedRoot, 0, len(specs))
+	allowedRoots := make([]string, 0, len(specs))
+	rootKeyParts := make([]string, 0, len(specs))
+
+	for _, sp := range specs {
+		expanded := ExpandUser(sp.Path)
+		absRoot, err := filepath.Abs(expanded)
+		if err != nil {
+			absRoot = filepath.Clean(expanded)
+		}
+		rootKeyParts = append(rootKeyParts, absRoot+"|"+sp.Source+"|"+sp.Scope)
+
+		info, err := os.Stat(absRoot)
 		if err != nil || !info.IsDir() {
 			continue
 		}
-		found := walkRootForSkills(root, maxDepth)
-		skillMDs = append(skillMDs, found...)
+		realRoot, err := filepath.EvalSymlinks(absRoot)
+		if err != nil {
+			continue
+		}
+		activeRoots = append(activeRoots, resolvedRoot{
+			display:  absRoot,
+			realPath: realRoot,
+			source:   sp.Source,
+			scope:    sp.Scope,
+		})
+		allowedRoots = append(allowedRoots, realRoot)
 	}
 
+	var files []discoveredFile
+	seenRealPaths := make(map[string]struct{})
+	for _, rt := range activeRoots {
+		found := walkRootForSkills(rt.display, maxDepth, allowedRoots)
+		for _, f := range found {
+			if _, exists := seenRealPaths[f.realPath]; exists {
+				continue
+			}
+			seenRealPaths[f.realPath] = struct{}{}
+			files = append(files, discoveredFile{
+				absPath:  f.absPath,
+				realPath: f.realPath,
+				root:     rt,
+			})
+		}
+	}
+
+	rootKey := strings.Join(rootKeyParts, ";")
 	cachedByPath := make(map[string]skill.Skill)
 	cachePath := opts.CacheFile
-	if opts.UseCache && cachePath == "" && len(roots) > 0 {
-		cachePath = DefaultCachePath(roots)
+	if opts.UseCache && cachePath == "" && len(rootKeyParts) > 0 {
+		cachePath = DefaultCachePath(rootKeyParts)
 	}
-	rootKey := strings.Join(roots, "|")
 	if opts.UseCache && cachePath != "" {
-		if payload, err := readCache(cachePath); err == nil && payload.RootKey == rootKey {
+		if payload, err := readCache(cachePath); err == nil && payload.Version == cacheVersion && payload.RootKey == rootKey {
 			for _, sk := range payload.Skills {
 				cachedByPath[sk.Path] = sk
 			}
 		}
 	}
 
-	byName := make(map[string]skill.Skill)
+	result := make([]skill.Skill, 0, len(files))
 	cacheMiss := false
-	for _, path := range skillMDs {
-		absPath, err := filepath.Abs(path)
-		if err != nil {
+	for _, f := range files {
+		if !isWithinAnyRoot(f.realPath, allowedRoots) {
 			continue
 		}
-		info, err := os.Stat(absPath)
-		if err != nil {
+		info, err := os.Stat(f.realPath)
+		if err != nil || info.IsDir() {
 			continue
 		}
+
 		var parsed skill.Skill
-		if cached, ok := cachedByPath[absPath]; ok && cached.ModTimeUnixNano == info.ModTime().UnixNano() && cached.FileSize == info.Size() {
+		if cached, ok := cachedByPath[f.absPath]; ok && cached.ModTimeUnixNano == info.ModTime().UnixNano() && cached.FileSize == info.Size() {
 			if body, err := skill.LoadBody(cached); err == nil {
 				cached.Body = body
 			}
 			parsed = cached
 		} else {
 			cacheMiss = true
-			sk, err := skill.ParseFile(absPath)
+			sk, err := skill.ParseFile(f.absPath)
 			if err != nil {
 				continue
 			}
 			parsed = sk
 		}
-		if _, exists := byName[parsed.Name]; !exists {
-			byName[parsed.Name] = parsed
-		}
+		parsed.Root = f.root.display
+		parsed.Source = f.root.source
+		parsed.Scope = f.root.scope
+		result = append(result, parsed)
 	}
 
-	result := make([]skill.Skill, 0, len(byName))
-	for _, sk := range byName {
-		result = append(result, sk)
-	}
 	sort.Slice(result, func(i, j int) bool {
-		return result[i].Name < result[j].Name
+		if result[i].Name != result[j].Name {
+			return result[i].Name < result[j].Name
+		}
+		if result[i].Scope != result[j].Scope {
+			return result[i].Scope < result[j].Scope
+		}
+		if result[i].Root != result[j].Root {
+			return result[i].Root < result[j].Root
+		}
+		return result[i].Path < result[j].Path
 	})
+	skill.AssignIDs(result)
 
 	if opts.UseCache && cachePath != "" && (cacheMiss || len(cachedByPath) != len(result)) {
 		_ = writeCache(cachePath, cachePayload{
-			Version: 1,
+			Version: cacheVersion,
 			RootKey: rootKey,
 			Skills:  result,
 		})
@@ -163,13 +239,29 @@ func Discover(opts Options) ([]skill.Skill, error) {
 	return result, nil
 }
 
-func walkRootForSkills(root string, maxDepth int) []string {
-	var paths []string
+type walkedFile struct {
+	absPath  string
+	realPath string
+}
+
+func walkRootForSkills(root string, maxDepth int, allowedRoots []string) []walkedFile {
+	var found []walkedFile
+	visitedDirs := make(map[string]struct{})
+
 	var visit func(dir string, depth int)
 	visit = func(dir string, depth int) {
 		if depth > maxDepth {
 			return
 		}
+		realDir, err := filepath.EvalSymlinks(dir)
+		if err != nil || !isWithinAnyRoot(realDir, allowedRoots) {
+			return
+		}
+		if _, seen := visitedDirs[realDir]; seen {
+			return
+		}
+		visitedDirs[realDir] = struct{}{}
+
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return
@@ -177,9 +269,21 @@ func walkRootForSkills(root string, maxDepth int) []string {
 		var subdirs []string
 		for _, entry := range entries {
 			name := entry.Name()
-			if name == "SKILL.md" && !entry.IsDir() {
-				paths = append(paths, filepath.Join(dir, name))
-				return
+			if name == "SKILL.md" {
+				cand := filepath.Join(dir, name)
+				realFile, err := filepath.EvalSymlinks(cand)
+				if err != nil || !isWithinAnyRoot(realFile, allowedRoots) {
+					continue
+				}
+				if info, err := os.Stat(realFile); err == nil && !info.IsDir() {
+					absFile, absErr := filepath.Abs(cand)
+					if absErr != nil {
+						absFile = filepath.Clean(cand)
+					}
+					found = append(found, walkedFile{absPath: absFile, realPath: realFile})
+					return
+				}
+				continue
 			}
 			if strings.HasPrefix(name, ".") || name == "node_modules" || name == "references" || name == "assets" || name == "scripts" {
 				continue
@@ -200,8 +304,27 @@ func walkRootForSkills(root string, maxDepth int) []string {
 			visit(sub, depth+1)
 		}
 	}
+
 	visit(root, 0)
-	return paths
+	return found
+}
+
+func isWithinAnyRoot(resolvedPath string, allowedRoots []string) bool {
+	clean := filepath.Clean(resolvedPath)
+	for _, root := range allowedRoots {
+		cleanRoot := filepath.Clean(root)
+		if clean == cleanRoot {
+			return true
+		}
+		prefix := cleanRoot
+		if !strings.HasSuffix(prefix, string(filepath.Separator)) {
+			prefix += string(filepath.Separator)
+		}
+		if strings.HasPrefix(clean, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // ExpandUser expands a leading "~" or "~/" path prefix against the current user's home directory.

@@ -2,6 +2,8 @@
 package skill
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +15,7 @@ import (
 
 // Skill represents a parsed Agent Skill directory backed by SKILL.md.
 type Skill struct {
+	ID              string            `json:"id,omitempty"`
 	Name            string            `json:"name"`
 	Description     string            `json:"description"`
 	Keywords        []string          `json:"keywords,omitempty"`
@@ -22,6 +25,9 @@ type Skill struct {
 	RawFrontmatter  string            `json:"-"`
 	Dir             string            `json:"dir"`
 	Path            string            `json:"path"`
+	Root            string            `json:"root,omitempty"`
+	Scope           string            `json:"scope,omitempty"`
+	Source          string            `json:"source,omitempty"`
 	Resources       []string          `json:"resources,omitempty"`
 	Level1Tokens    int               `json:"level1_tokens"`
 	Level2Tokens    int               `json:"level2_tokens"`
@@ -30,6 +36,112 @@ type Skill struct {
 }
 
 var ErrPathEscape = errors.New("resource path escapes skill directory")
+
+// AssignIDs assigns deterministic, unique IDs across skills while keeping unique names unchanged.
+func AssignIDs(skills []Skill) {
+	byName := make(map[string][]int, len(skills))
+	for i := range skills {
+		byName[skills[i].Name] = append(byName[skills[i].Name], i)
+	}
+
+	used := make(map[string]struct{}, len(skills))
+	for name, idxs := range byName {
+		if len(idxs) == 1 {
+			id := name
+			if _, exists := used[id]; !exists {
+				skills[idxs[0]].ID = id
+				used[id] = struct{}{}
+				continue
+			}
+		}
+
+		scopesDistinct := len(idxs) > 1
+		scopeSet := make(map[string]struct{}, len(idxs))
+		for _, idx := range idxs {
+			sc := strings.TrimSpace(skills[idx].Scope)
+			if sc == "" {
+				scopesDistinct = false
+				break
+			}
+			if _, ok := scopeSet[sc]; ok {
+				scopesDistinct = false
+				break
+			}
+			scopeSet[sc] = struct{}{}
+		}
+
+		for _, idx := range idxs {
+			sk := &skills[idx]
+			var candidate string
+			if scopesDistinct {
+				candidate = sk.Name + "@" + sk.Scope
+			} else {
+				candidate = disambiguatedLocationID(*sk)
+			}
+			if _, exists := used[candidate]; exists || candidate == "" {
+				suffix := shortHash(sk.Path + "|" + sk.Root + "|" + sk.Scope + "|" + sk.Source)
+				base := candidate
+				if base == "" {
+					base = sk.Name
+				}
+				candidate = base + "#" + suffix
+				for n := 2; ; n++ {
+					if _, dup := used[candidate]; !dup {
+						break
+					}
+					candidate = fmt.Sprintf("%s#%s-%d", base, suffix, n)
+				}
+			}
+			sk.ID = candidate
+			used[candidate] = struct{}{}
+		}
+	}
+}
+
+func disambiguatedLocationID(sk Skill) string {
+	loc := ""
+	if sk.Root != "" && sk.Dir != "" {
+		rootClean := filepath.Clean(sk.Root)
+		rootBase := filepath.Base(rootClean)
+		rel, err := filepath.Rel(rootClean, filepath.Clean(sk.Dir))
+		if err == nil && !strings.HasPrefix(rel, "..") {
+			relSlash := filepath.ToSlash(rel)
+			if relSlash == "." || relSlash == sk.Name {
+				loc = rootBase
+			} else {
+				trimmed := strings.TrimSuffix(relSlash, "/"+sk.Name)
+				if trimmed == "" || trimmed == "." {
+					loc = rootBase
+				} else {
+					loc = rootBase + "/" + trimmed
+				}
+			}
+		}
+	}
+	if loc == "" && sk.Dir != "" {
+		parent := filepath.Base(filepath.Dir(filepath.Clean(sk.Dir)))
+		base := filepath.Base(filepath.Clean(sk.Dir))
+		if base == sk.Name && parent != "." && parent != string(filepath.Separator) {
+			loc = parent
+		} else if parent != "." && parent != string(filepath.Separator) {
+			loc = parent + "/" + base
+		} else {
+			loc = base
+		}
+	}
+	if sk.Scope != "" && loc != "" {
+		return sk.Name + "@" + sk.Scope + ":" + loc
+	}
+	if loc != "" {
+		return sk.Name + "@" + loc
+	}
+	return sk.Name
+}
+
+func shortHash(v string) string {
+	sum := sha256.Sum256([]byte(v))
+	return hex.EncodeToString(sum[:3])
+}
 
 // ParseFile reads and parses a SKILL.md file from disk.
 func ParseFile(skillMDPath string) (Skill, error) {

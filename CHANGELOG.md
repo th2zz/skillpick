@@ -2,6 +2,14 @@
 
 All notable changes to `skillpick` are documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- Confined skill discovery (`internal/store`) to explicitly registered roots by resolving symlinked directories and `SKILL.md` targets before reading, while allowing shared symlinks targeting another registered root.
+- Preserved distinct skills sharing a `name` with deterministic unique IDs, `scope`/`source`/`path` provenance across CLI/MCP/hooks, and explicit disambiguation on `load_skill` / `skillpick load`.
+- Supported interspersed CLI flags before, after, or mixed with positional query/name arguments across all subcommands.
+
 ## [0.1.0] - 2026-12-07
 
 ### Added

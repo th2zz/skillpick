@@ -17,6 +17,8 @@ func TestHookAdapters(t *testing.T) {
 		{
 			Name:         "playwright-e2e",
 			Description:  "Write and debug Playwright browser end-to-end tests.",
+			Scope:        "project",
+			Source:       "project-config",
 			Path:         "/tmp/skills/playwright-e2e/SKILL.md",
 			Level1Tokens: 40,
 		},

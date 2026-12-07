@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -141,21 +142,43 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 		var b strings.Builder
 		fmt.Fprintf(&b, "Found %d matching skill(s) (baseline %d tokens -> %d tokens):\n", len(res.Matches), res.BaselineTokens, res.RoutedTokens)
 		for i, m := range res.Matches {
-			fmt.Fprintf(&b, "%d. %s (score=%.3f): %s\n", i+1, m.Skill.Name, m.Score, m.Skill.Description)
-			if len(m.Skill.Resources) > 0 {
-				fmt.Fprintf(&b, "   resources: %s\n", strings.Join(m.Skill.Resources, ", "))
+			sk := m.Skill
+			idPart := ""
+			if sk.ID != "" && sk.ID != sk.Name {
+				idPart = "id=" + sk.ID + ", "
+			}
+			prov := make([]string, 0, 3)
+			if sk.Scope != "" {
+				prov = append(prov, "scope="+sk.Scope)
+			}
+			if sk.Source != "" {
+				prov = append(prov, "source="+sk.Source)
+			}
+			if sk.Path != "" {
+				prov = append(prov, "path="+sk.Path)
+			}
+			provSuffix := ""
+			if len(prov) > 0 {
+				provSuffix = ", " + strings.Join(prov, ", ")
+			}
+			fmt.Fprintf(&b, "%d. %s (%sscore=%.3f%s): %s\n", i+1, sk.Name, idPart, m.Score, provSuffix, sk.Description)
+			if len(sk.Resources) > 0 {
+				fmt.Fprintf(&b, "   resources: %s\n", strings.Join(sk.Resources, ", "))
 			}
 		}
 		return b.String(), false
 
 	case "load_skill":
-		skillName, _ := args["name"].(string)
-		if strings.TrimSpace(skillName) == "" {
-			return "missing required argument: name", true
+		ref := firstNonEmptyArg(args, "id", "path", "name")
+		if ref == "" {
+			return "missing required argument: name, id, or path", true
 		}
-		sk, ok := s.Router.Find(skillName)
-		if !ok {
-			return "unknown skill: " + skillName, true
+		sk, matches, err := s.Router.Resolve(ref)
+		if err != nil {
+			if errors.Is(err, router.ErrAmbiguousSkill) {
+				return router.DisambiguationHint(ref, matches), true
+			}
+			return "unknown skill: " + ref, true
 		}
 		resPath, _ := args["resource"].(string)
 		if strings.TrimSpace(resPath) == "" {
@@ -163,8 +186,12 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 			if err != nil {
 				return err.Error(), true
 			}
+			title := sk.Name
+			if sk.ID != "" && sk.ID != sk.Name {
+				title = fmt.Sprintf("%s (%s)", sk.Name, sk.ID)
+			}
 			var b strings.Builder
-			fmt.Fprintf(&b, "# %s\n\n%s\n", sk.Name, body)
+			fmt.Fprintf(&b, "# %s\n\n%s\n", title, body)
 			if len(sk.Resources) > 0 {
 				fmt.Fprintf(&b, "\nAvailable resources:\n- %s\n", strings.Join(sk.Resources, "\n- "))
 			}
@@ -179,6 +206,15 @@ func (s *Server) callTool(ctx context.Context, name string, args map[string]any)
 	default:
 		return "unknown tool: " + name, true
 	}
+}
+
+func firstNonEmptyArg(args map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := args[k].(string); ok && strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 func toolDefinitions() []map[string]any {
@@ -198,12 +234,13 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "load_skill",
-			"description": "Load the Level-2 SKILL.md body or a Level-3 resource file for a matched skill.",
+			"description": "Load the Level-2 SKILL.md body or a Level-3 resource file using unique id, path, or unambiguous name.",
 			"inputSchema": map[string]any{
-				"type":     "object",
-				"required": []string{"name"},
+				"type": "object",
 				"properties": map[string]any{
-					"name":     map[string]any{"type": "string", "description": "Exact skill name"},
+					"id":       map[string]any{"type": "string", "description": "Unique skill ID returned by search_skills (preferred when names collide)"},
+					"name":     map[string]any{"type": "string", "description": "Skill name (when unambiguous)"},
+					"path":     map[string]any{"type": "string", "description": "Exact SKILL.md path or skill directory path"},
 					"resource": map[string]any{"type": "string", "description": "Optional relative resource path (e.g. references/guide.md)"},
 				},
 			},

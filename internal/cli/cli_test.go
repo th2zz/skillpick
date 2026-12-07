@@ -40,7 +40,7 @@ func TestCLISearchLoadDoctorAndOSSHygiene(t *testing.T) {
 	if rc := Run(context.Background(), []string{"doctor", "--roots", dir}, nil, &out, &errOut); rc != 0 {
 		t.Fatalf("doctor failed (%d): %s", rc, errOut.String())
 	}
-	if !strings.Contains(out.String(), "[flag]") || !strings.Contains(out.String(), "Discovered skills: 1") {
+	if !strings.Contains(out.String(), "[flag,") || !strings.Contains(out.String(), "Discovered skills: 1") {
 		t.Fatalf("unexpected doctor output: %s", out.String())
 	}
 }
@@ -124,7 +124,7 @@ func TestCLIInitAndEnvRoots(t *testing.T) {
 		t.Fatalf("doctor after init failed (%d): %s", rc, errOut.String())
 	}
 	docOut := out.String()
-	if !strings.Contains(docOut, "[user-config]") || strings.Contains(docOut, "[standard]") {
+	if !strings.Contains(docOut, "[user-config,") || strings.Contains(docOut, "[standard") {
 		t.Fatalf("expected only [user-config] active after init --roots, got: %s", docOut)
 	}
 
@@ -134,8 +134,91 @@ func TestCLIInitAndEnvRoots(t *testing.T) {
 	if rc := Run(context.Background(), []string{"doctor"}, nil, &out, &errOut); rc != 0 {
 		t.Fatalf("doctor with SKILLPICK_ROOTS failed (%d): %s", rc, errOut.String())
 	}
-	if !strings.Contains(out.String(), "[env]") {
+	if !strings.Contains(out.String(), "[env,") {
 		t.Fatalf("expected [env] source in doctor output, got: %s", out.String())
+	}
+}
+
+func TestCLIInterspersedFlagsAndDuplicateNameDisambiguation(t *testing.T) {
+	root1 := t.TempDir()
+	root2 := t.TempDir()
+
+	writeSkill := func(root, name, desc, body, resBody string) {
+		skDir := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Join(skDir, "references"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(skDir, "SKILL.md"), []byte("---\nname: "+name+"\ndescription: "+desc+"\n---\n# "+name+"\n"+body+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if resBody != "" {
+			if err := os.WriteFile(filepath.Join(skDir, "references", "guide.md"), []byte(resBody), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	writeSkill(root1, "go-testing", "Write Go table-driven tests cleanly.", "ROOT1_GO_BODY", "ROOT1_GUIDE")
+	writeSkill(root1, "deploy", "Project deploy checklist for canary rollouts.", "DEPLOY_COPY_1", "")
+	writeSkill(root2, "deploy", "Shared release checklist for production clusters.", "DEPLOY_COPY_2", "")
+
+	// Flags AFTER query and mixed with query tokens.
+	var out, errOut bytes.Buffer
+	if rc := Run(context.Background(), []string{"search", "table-driven", "--roots", root1, "go test", "--limit", "2", "--json"}, nil, &out, &errOut); rc != 0 {
+		t.Fatalf("interspersed search failed (%d): %s", rc, errOut.String())
+	}
+	var res map[string]any
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatalf("expected JSON search output: %v\n%s", err, out.String())
+	}
+	if gotQ, _ := res["query"].(string); gotQ != "table-driven go test" {
+		t.Fatalf("expected joined query %q, got %q", "table-driven go test", gotQ)
+	}
+	matches := res["matches"].([]any)
+	if len(matches) != 1 || matches[0].(map[string]any)["skill"].(map[string]any)["name"] != "go-testing" {
+		t.Fatalf("unexpected interspersed search matches: %v", res)
+	}
+
+	// Flags AFTER skill name on load.
+	out.Reset()
+	errOut.Reset()
+	if rc := Run(context.Background(), []string{"load", "go-testing", "--resource", "references/guide.md", "--roots", root1}, nil, &out, &errOut); rc != 0 {
+		t.Fatalf("interspersed load failed (%d): %s", rc, errOut.String())
+	}
+	if out.String() != "ROOT1_GUIDE" {
+		t.Fatalf("unexpected interspersed load content: %q", out.String())
+	}
+
+	// Duplicate skill name search shows both distinct IDs, bare load fails with ambiguity, ID load succeeds.
+	out.Reset()
+	errOut.Reset()
+	rootsArg := root1 + "," + root2
+	if rc := Run(context.Background(), []string{"search", "deploy checklist", "--roots", rootsArg}, nil, &out, &errOut); rc != 0 {
+		t.Fatalf("duplicate search failed (%d): %s", rc, errOut.String())
+	}
+	searchOut := out.String()
+	id1 := "deploy@custom:" + filepath.Base(root1)
+	id2 := "deploy@custom:" + filepath.Base(root2)
+	if !strings.Contains(searchOut, id1) || !strings.Contains(searchOut, id2) {
+		t.Fatalf("expected both duplicate IDs (%s, %s) in search output:\n%s", id1, id2, searchOut)
+	}
+
+	out.Reset()
+	errOut.Reset()
+	if rc := Run(context.Background(), []string{"load", "deploy", "--roots", rootsArg}, nil, &out, &errOut); rc == 0 {
+		t.Fatalf("expected ambiguous load to fail, stdout=%s", out.String())
+	}
+	if !strings.Contains(errOut.String(), id1) || !strings.Contains(errOut.String(), id2) {
+		t.Fatalf("expected ambiguity list on stderr, got: %s", errOut.String())
+	}
+
+	out.Reset()
+	errOut.Reset()
+	if rc := Run(context.Background(), []string{"load", id2, "--roots", rootsArg}, nil, &out, &errOut); rc != 0 {
+		t.Fatalf("load by ID failed (%d): %s", rc, errOut.String())
+	}
+	if !strings.Contains(out.String(), "DEPLOY_COPY_2") {
+		t.Fatalf("expected DEPLOY_COPY_2, got: %s", out.String())
 	}
 }
 
