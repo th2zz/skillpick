@@ -35,7 +35,7 @@ skillpick doctor
 skillpick search "fix failing playwright e2e test"
 ```
 
-Keep skills in custom folders (for example a shared vault or disabled packs)? Save your explicit paths once:
+Keep skills in custom folders (for example a shared vault or disabled packs)? Register paths in `PATH`-like left-to-right priority order (`init` is idempotent and merges safely; use `--force` to reset):
 
 ```bash
 skillpick init --roots ~/my-skills,~/skill-packs
@@ -60,6 +60,28 @@ skillpick setup --harness claude --mode mcp
 ```
 
 Paste the printed JSON block into the path shown by `skillpick setup` (for example `~/.claude/settings.json` for hooks or `~/.claude.json` for MCP), then restart your coding agent. Supported harnesses: `claude`, `codex`, `cursor`, `antigravity`.
+
+### 4. Tell your agent when to use `skillpick`
+
+Choose **one** of these (do not add both):
+
+- **Option A — Paste 2 lines into `AGENTS.md` / `CLAUDE.md`** (also printed by `skillpick setup` for your chosen mode):
+  - **MCP mode:**
+    ```markdown
+    ## Skills (`skillpick`)
+    - When a task enters a domain or workflow not covered by loaded skills, call `search_skills` with the task and `cwd`.
+    - If a relevant skill matches, call `load_skill` before acting. If it abstains, continue normally without retrying.
+    ```
+  - **Hook mode:**
+    ```markdown
+    ## Skills (`skillpick`)
+    - When a `[skillpick]` prompt hint lists a relevant local skill, read its `SKILL.md` before acting.
+    - If the task pivots mid-turn to a domain not covered by loaded skills, run `skillpick search "<task>" --cwd "<repo>"` and read the matched `SKILL.md`.
+    ```
+- **Option B — Install the ~90-token `skillpick` meta-skill** instead of editing `AGENTS.md`:
+  ```bash
+  skillpick install-meta-skill --target ~/.agents/skills
+  ```
 
 ---
 

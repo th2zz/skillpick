@@ -2,6 +2,14 @@
 
 All notable changes to `skillpick` are documented in this file.
 
+## [Unreleased]
+
+### Added
+
+- Idempotent, overlap-aware `skillpick init --roots` (`internal/config.UpsertFile`) following left-to-right `PATH`-like root precedence: skips exact duplicates, skips covered subfolders within `maxDepth=4`, preserves priority if a parent is added after a subfolder, and keeps `--force` as an explicit reset.
+- Mode-specific `AGENTS.md` / `CLAUDE.md` onboarding snippets printed by `skillpick setup` and documented in `README.md` (distinct rules for `--mode mcp` vs `--mode hook`, paired with `install-meta-skill` as an alternative).
+- Compiled-binary end-to-end onboarding test suite (`internal/cli/e2e_test.go`) exercising `init` -> `doctor` -> `setup` -> live `mcp` and `hook` subprocess execution across all four supported harnesses.
+
 ## [0.1.2] - 2026-12-07
 
 ### Fixed

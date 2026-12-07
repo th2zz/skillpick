@@ -61,8 +61,14 @@ func TestCLISetupSnippetsReadOnly(t *testing.T) {
 				t.Fatalf("expected JSON snippet for %s/%s, got: %s", h, mode, txt)
 			}
 			var parsed map[string]any
-			if err := json.Unmarshal([]byte(txt[idx:]), &parsed); err != nil {
+			if err := json.NewDecoder(strings.NewReader(txt[idx:])).Decode(&parsed); err != nil {
 				t.Fatalf("invalid JSON from setup %s/%s: %v\n%s", h, mode, err, txt[idx:])
+			}
+			if mode == "mcp" && (!strings.Contains(txt, "search_skills") || strings.Contains(txt, "[skillpick] prompt hint")) {
+				t.Fatalf("expected MCP-mode AGENTS.md rule for %s/mcp, got:\n%s", h, txt)
+			}
+			if mode == "hook" && (!strings.Contains(txt, "[skillpick] prompt hint") || !strings.Contains(txt, "skillpick search")) {
+				t.Fatalf("expected hook-mode AGENTS.md rule for %s/hook, got:\n%s", h, txt)
 			}
 		}
 	}

@@ -216,6 +216,129 @@ func WriteFile(path string, cfg FileConfig, force bool) error {
 			return err
 		}
 	}
+	return writeFormattedConfig(path, cfg)
+}
+
+// RootOverlap describes a root path relationship (covered subfolder or added parent).
+type RootOverlap struct {
+	Root    string `json:"root"`
+	Related string `json:"related"`
+}
+
+// UpsertResult reports what UpsertFile created, merged, or skipped cleanly.
+type UpsertResult struct {
+	Created      bool          `json:"created"`
+	Changed      bool          `json:"changed"`
+	AddedRoots   []string      `json:"added_roots,omitempty"`
+	SkippedExact []string      `json:"skipped_exact,omitempty"`
+	SkippedSub   []RootOverlap `json:"skipped_sub,omitempty"`
+	ParentNotes  []RootOverlap `json:"parent_notes,omitempty"`
+	Config       FileConfig    `json:"config"`
+}
+
+type rootEntry struct {
+	raw   string
+	canon string
+}
+
+// UpsertFile creates or merges a config file idempotently in left-to-right PATH precedence order.
+func UpsertFile(path string, incoming FileConfig, includeStdExplicit bool, cwd, home string, maxDepth int, force bool) (UpsertResult, error) {
+	if strings.TrimSpace(home) == "" {
+		home, _ = os.UserHomeDir()
+	}
+	if strings.TrimSpace(cwd) == "" {
+		cwd, _ = os.Getwd()
+	}
+	if maxDepth <= 0 {
+		maxDepth = 4
+	}
+
+	existing, found, err := readOptionalConfig(path)
+	if err != nil {
+		return UpsertResult{}, err
+	}
+
+	var res UpsertResult
+	var cfg FileConfig
+	if !found || force {
+		res.Created = !found
+		res.Changed = true
+		cfg.IncludeStandardRoots = incoming.IncludeStandardRoots
+		cfg.MinScore = incoming.MinScore
+	} else {
+		cfg = existing
+		if incoming.MinScore > 0 && incoming.MinScore != cfg.MinScore {
+			cfg.MinScore = incoming.MinScore
+			res.Changed = true
+		}
+		if includeStdExplicit && incoming.IncludeStandardRoots != nil {
+			if cfg.IncludeStandardRoots == nil || *cfg.IncludeStandardRoots != *incoming.IncludeStandardRoots {
+				v := *incoming.IncludeStandardRoots
+				cfg.IncludeStandardRoots = &v
+				res.Changed = true
+			}
+		}
+	}
+
+	entries := make([]rootEntry, 0, len(cfg.Roots)+len(incoming.Roots))
+	for _, r := range cfg.Roots {
+		trimmed := strings.TrimSpace(r)
+		if trimmed == "" {
+			continue
+		}
+		entries = append(entries, rootEntry{
+			raw:   trimmed,
+			canon: canonicalizePath(trimmed, cwd, home),
+		})
+	}
+
+	for _, rawIn := range incoming.Roots {
+		trimmed := strings.TrimSpace(rawIn)
+		if trimmed == "" {
+			continue
+		}
+		canon := canonicalizePath(trimmed, cwd, home)
+
+		skip := false
+		for _, e := range entries {
+			if e.canon == canon {
+				res.SkippedExact = append(res.SkippedExact, trimmed)
+				skip = true
+				break
+			}
+			if d, ok := relativeDepth(e.canon, canon); ok && d <= maxDepth {
+				res.SkippedSub = append(res.SkippedSub, RootOverlap{Root: trimmed, Related: e.raw})
+				skip = true
+				break
+			}
+		}
+		if skip {
+			continue
+		}
+
+		for _, e := range entries {
+			if _, ok := relativeDepth(canon, e.canon); ok {
+				res.ParentNotes = append(res.ParentNotes, RootOverlap{Root: trimmed, Related: e.raw})
+				break
+			}
+		}
+
+		entries = append(entries, rootEntry{raw: trimmed, canon: canon})
+		cfg.Roots = append(cfg.Roots, trimmed)
+		res.AddedRoots = append(res.AddedRoots, trimmed)
+		res.Changed = true
+	}
+
+	res.Config = cfg
+	if res.Created || res.Changed {
+		if err := writeFormattedConfig(path, cfg); err != nil {
+			return UpsertResult{}, err
+		}
+	}
+	return res, nil
+}
+
+func writeFormattedConfig(path string, cfg FileConfig) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -224,6 +347,28 @@ func WriteFile(path string, cfg FileConfig, force bool) error {
 		return err
 	}
 	return os.WriteFile(path, append(raw, '\n'), 0o644)
+}
+
+func canonicalizePath(raw, cwd, home string) string {
+	abs := resolvePath(raw, cwd, home)
+	if abs == "" {
+		return ""
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return real
+	}
+	return abs
+}
+
+func relativeDepth(parent, child string) (int, bool) {
+	if parent == "" || child == "" {
+		return 0, false
+	}
+	rel, err := filepath.Rel(parent, child)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return 0, false
+	}
+	return strings.Count(filepath.ToSlash(rel), "/") + 1, true
 }
 
 func readOptionalConfig(path string) (FileConfig, bool, error) {

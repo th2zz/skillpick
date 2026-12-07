@@ -164,3 +164,76 @@ func TestResolveMalformedConfigReturnsErrorAndWriteGuard(t *testing.T) {
 		t.Fatalf("expected WriteFile --force to succeed: %v", err)
 	}
 }
+
+func TestUpsertFileIdempotentSequentialAndOverlapRules(t *testing.T) {
+	home := t.TempDir()
+	cwd := t.TempDir()
+	cfgPath := DefaultUserConfigPath(home)
+
+	rootA := mkDir(t, filepath.Join(home, "vault-a"))
+	subA := mkDir(t, filepath.Join(rootA, "packs", "mobile"))
+	deepA := mkDir(t, filepath.Join(rootA, "d1", "d2", "d3", "d4", "d5"))
+	rootB := mkDir(t, filepath.Join(home, "vault-b"))
+
+	// 1. Initial creation with min_score and ~/vault-a.
+	res, err := UpsertFile(cfgPath, FileConfig{
+		Roots:                []string{"~/vault-a"},
+		IncludeStandardRoots: boolPtr(false),
+		MinScore:             0.28,
+	}, true, cwd, home, 4, false)
+	if err != nil || !res.Created || !res.Changed || len(res.AddedRoots) != 1 {
+		t.Fatalf("unexpected initial upsert: res=%+v err=%v", res, err)
+	}
+
+	// 2. Re-running with equivalent absolute path is an idempotent no-op.
+	res, err = UpsertFile(cfgPath, FileConfig{
+		Roots:                []string{rootA + "/"},
+		IncludeStandardRoots: boolPtr(false),
+	}, false, cwd, home, 4, false)
+	if err != nil || res.Created || res.Changed || len(res.SkippedExact) != 1 {
+		t.Fatalf("expected idempotent no-op, got res=%+v err=%v", res, err)
+	}
+
+	// 3. Adding subfolder within maxDepth=4 is skipped cleanly.
+	res, err = UpsertFile(cfgPath, FileConfig{
+		Roots:                []string{subA},
+		IncludeStandardRoots: boolPtr(false),
+	}, false, cwd, home, 4, false)
+	if err != nil || res.Changed || len(res.SkippedSub) != 1 || res.SkippedSub[0].Related != "~/vault-a" {
+		t.Fatalf("expected covered subfolder skip, got res=%+v err=%v", res, err)
+	}
+
+	// 4. Adding deep subfolder (depth 5 > 4) succeeds and preserves existing min_score.
+	res, err = UpsertFile(cfgPath, FileConfig{
+		Roots:                []string{deepA},
+		IncludeStandardRoots: boolPtr(false),
+	}, false, cwd, home, 4, false)
+	if err != nil || !res.Changed || len(res.AddedRoots) != 1 || res.Config.MinScore != 0.28 {
+		t.Fatalf("expected deep subfolder added while keeping min_score, got res=%+v err=%v", res, err)
+	}
+
+	// 5. Sequential add preserves left-to-right PATH order [~/vault-a, deepA, rootB].
+	res, err = UpsertFile(cfgPath, FileConfig{
+		Roots:                []string{rootB},
+		IncludeStandardRoots: boolPtr(false),
+	}, false, cwd, home, 4, false)
+	if err != nil || !res.Changed || len(res.Config.Roots) != 3 || res.Config.Roots[0] != "~/vault-a" || res.Config.Roots[2] != rootB {
+		t.Fatalf("unexpected sequential order: %+v err=%v", res, err)
+	}
+
+	// 6. Force resets from scratch, and subfolder-first then parent preserves subfolder priority + emits ParentNotes.
+	res, err = UpsertFile(cfgPath, FileConfig{
+		Roots:                []string{subA},
+		IncludeStandardRoots: boolPtr(false),
+	}, true, cwd, home, 4, true)
+	if err != nil || !res.Changed || len(res.Config.Roots) != 1 || res.Config.MinScore != 0 {
+		t.Fatalf("expected force reset, got %+v err=%v", res, err)
+	}
+	res, err = UpsertFile(cfgPath, FileConfig{
+		Roots:                []string{rootA},
+		IncludeStandardRoots: boolPtr(false),
+	}, false, cwd, home, 4, false)
+	if err != nil || !res.Changed || len(res.Config.Roots) != 2 || res.Config.Roots[0] != subA || res.Config.Roots[1] != rootA || len(res.ParentNotes) != 1 {
+		t.Fatalf("expected subfolder priority kept with parent note, got %+v err=%v", res, err)
+	}
+}

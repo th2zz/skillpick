@@ -504,13 +504,14 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 		includeStd = len(roots) == 0
 	}
 
+	cwd, err := os.Getwd()
+	if err != nil && *projectFlag {
+		fmt.Fprintln(stderr, err)
+		return 1
+	}
+
 	targetPath := config.DefaultUserConfigPath("")
 	if *projectFlag {
-		cwd, err := os.Getwd()
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return 1
-		}
 		targetPath = filepath.Join(cwd, config.ProjectConfigFilename)
 	}
 	if strings.TrimSpace(targetPath) == "" {
@@ -522,12 +523,32 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 		Roots:                roots,
 		IncludeStandardRoots: &includeStd,
 	}
-	if err := config.WriteFile(targetPath, cfg, *force); err != nil {
+	res, err := config.UpsertFile(targetPath, cfg, includeStdSet, cwd, "", 4, *force)
+	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
 	}
 
-	fmt.Fprintf(stdout, "Wrote skillpick config: %s\n", targetPath)
+	switch {
+	case res.Created:
+		fmt.Fprintf(stdout, "Wrote skillpick config: %s\n", targetPath)
+	case res.Changed:
+		fmt.Fprintf(stdout, "Updated skillpick config: %s\n", targetPath)
+	default:
+		fmt.Fprintf(stdout, "Config already up to date: %s\n", targetPath)
+	}
+	for _, r := range res.AddedRoots {
+		fmt.Fprintf(stdout, "Added root: %s\n", r)
+	}
+	for _, r := range res.SkippedExact {
+		fmt.Fprintf(stdout, "Already configured: %s\n", r)
+	}
+	for _, ov := range res.SkippedSub {
+		fmt.Fprintf(stdout, "Skipped %s: already covered by registered root %s\n", ov.Root, ov.Related)
+	}
+	for _, ov := range res.ParentNotes {
+		fmt.Fprintf(stdout, "Note: %s also covers %s (%s keeps higher priority)\n", ov.Root, ov.Related, ov.Related)
+	}
 	fmt.Fprintln(stdout, "Next: run `skillpick doctor` to verify active roots.")
 	return 0
 }
@@ -571,10 +592,24 @@ func runSetup(args []string, stdout, stderr io.Writer) int {
 	fmt.Fprintf(stdout, "Paste this into %s, then restart %s.\n", targetHint, h)
 	fmt.Fprintf(stdout, "What this does: %s\n", whatDoes)
 	fmt.Fprintln(stdout, "Note: skillpick never edits your agent config files automatically.")
-	fmt.Fprintln(stdout, "Optional (~90 tokens): skillpick install-meta-skill --target <skills-dir>")
 	fmt.Fprintln(stdout)
 	fmt.Fprintln(stdout, snippet)
+	fmt.Fprintln(stdout)
+	fmt.Fprintln(stdout, "Add this to AGENTS.md / CLAUDE.md (use this OR `skillpick install-meta-skill --target <skills-dir>`, not both):")
+	fmt.Fprintln(stdout)
+	fmt.Fprintln(stdout, renderAgentMDSnippet(m))
 	return 0
+}
+
+func renderAgentMDSnippet(mode string) string {
+	if mode == "hook" {
+		return strings.TrimSpace(`## Skills (skillpick)
+- When a [skillpick] prompt hint lists a relevant local skill, read its SKILL.md before acting.
+- If the task pivots mid-turn to a domain not covered by loaded skills, run skillpick search "<task>" --cwd "<repo>" and read the matched SKILL.md.`)
+	}
+	return strings.TrimSpace(`## Skills (skillpick)
+- When a task enters a domain or workflow not covered by loaded skills, call search_skills with the task and cwd.
+- If a relevant skill matches, call load_skill before acting. If it abstains, continue normally without retrying.`)
 }
 
 func renderSetupSnippet(harnessName, mode string, roots []string) (string, string, error) {
